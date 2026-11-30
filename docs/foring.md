@@ -384,7 +384,7 @@ Betalingen føres ikke av verktøyet. Den kobles til kjøpet i Fiken når den ko
 
 ## Utlegg
 
-En utleggsrapport fra utleggsskjemaet ([trondheimdc-utlegg](https://github.com/TrondheimDC/trondheimdc-utlegg)) føres som **ett leverandørkjøp** med personen som leverandør og én linje per kvittering. Økonomiansvarlig betaler kjøpet fra Fiken, og betalingen kobles i bankavstemmingen. Oppskriften står under `utlegg` i `regnskap.config.json`.
+En utleggsrapport fra utleggsskjemaet ([trondheimdc-utlegg](https://github.com/TrondheimDC/trondheimdc-utlegg)) føres som **ett leverandørkjøp** med personen som leverandør og én linje per kategori. Økonomiansvarlig betaler kjøpet fra Fiken, og betalingen kobles i bankavstemmingen. Oppskriften står under `utlegg` i `regnskap.config.json`.
 
 Forsiden i web-appen viser utleggsrapportene i innboksen under «Utlegg». En lokal PDF som er en utleggsrapport åpnes også.
 
@@ -423,7 +423,8 @@ Mot Fiken: personen finnes som leverandør (på e-post, ellers på navn), konton
 |---|---|
 | Type | Leverandørkjøp på personen (leverandørreskontro 2400:xxxxx), **ikke betalt** |
 | Leverandør | Personen. Finnes den ikke, legges den inn med navn, e-post og norsk kontonummer. Mangler kontakten e-post eller kontonummer, fylles de inn fra rapporten. |
-| Dato / forfall | Siste kvitterings dato / rapportens dato pluss `dueDays` |
-| Referanse | `Utlegg <rapport-ID> <navn>` (format 1: `Utlegg <dato> <navn>`) |
+| Dato | Utleggsrapportens dato (siste kvitterings dato om rapporten ikke har dato). Er en kvittering fra et tidligere år, får du en merknad om å periodisere kostnaden tilbake. Den stopper ikke føringen. |
+| Fakturanr. / forfall | Ingen. Et utlegg er ingen faktura. `Utlegg <rapport-ID> <navn>` (format 1: `Utlegg <dato> <navn>`) vises bare i gjennomgangen. Et krav som alt er ført, kjennes igjen på personen, datoen og summen. |
+| Linjer | Én per kategori (og konto og mva): `Reiseutlegg - Kari Nordmann`. Teksten står som `lineText` på kategorien i oppskriften, ellers `Utlegg`. Huk av «Egen linje i Fiken» på en kvittering for å skille den ut: `Reiseutlegg - Kari Nordmann: #3 Taxi Værnes`. Teksten kan byttes til personens egen («Personens tekst»: beskrivelsene fra skjemaet) eller skrives om i feltet; «Standardtekst» tar standarden tilbake. |
 | Valuta | Utbetalingsvalutaen. Et krav i EUR føres i EUR, og Fiken regner om til NOK. Et IBAN lagres ikke på kontakten; det står i rapporten. |
 | Vedlegg | Utleggsrapporten |

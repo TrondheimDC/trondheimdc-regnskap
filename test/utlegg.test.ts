@@ -9,6 +9,7 @@ import type {
   ContactRequest,
   CurrencyPurchaseRequest,
   DraftRequest,
+  DraftResult,
   Fiken,
   InboxDocument,
   PurchaseRequest,
@@ -42,12 +43,32 @@ const testConfig = Config.parse({
   ...raw,
   utlegg: {
     inboxName: "expense-report",
-    dueDays: 14,
     categories: [
-      { id: "reise", label: "Reise og transport", account: "7140", rate: 12, deduct: true },
+      {
+        id: "reise",
+        label: "Reise og transport",
+        lineText: "Reiseutlegg",
+        account: "7140",
+        rate: 12,
+        deduct: true,
+      },
       { id: "servering", label: "Servering", account: "6860", rate: 15, deduct: true },
-      { id: "crew", label: "Mat til crew og frivillige", account: "5990", rate: 15, deduct: false },
-      { id: "materiell", label: "Materiell og rekvisita", account: "6560", rate: 25, deduct: true },
+      {
+        id: "crew",
+        label: "Mat til crew og frivillige",
+        lineText: "Utlegg mat til crew",
+        account: "5990",
+        rate: 15,
+        deduct: false,
+      },
+      {
+        id: "materiell",
+        label: "Materiell og rekvisita",
+        lineText: "Materiellutlegg",
+        account: "6560",
+        rate: 25,
+        deduct: true,
+      },
       { id: "annet", label: "Annet", account: "7798", deduct: true },
     ],
     rules: recipe.rules.filter((r) =>
@@ -174,21 +195,22 @@ describe("the purchase", () => {
   test("a line per receipt; crew food without deduction, the rest deducted", () => {
     expect(plan.lines).toEqual([
       expect.objectContaining({
-        description: "#1 Pizza til crew under rigging fredag kveld, 12 stk store pizza fra Peppes",
+        description:
+          "Utlegg mat til crew - Kari Testesen: #1 Pizza til crew under rigging fredag kveld, 12 stk store pizza fra Peppes",
         account: "5990",
         vatType: "NONE",
         netPrice: 245050,
         vat: 0,
       }),
       expect.objectContaining({
-        description: "#2 Teip og kabelstrips",
+        description: "Materiellutlegg - Kari Testesen: #2 Teip og kabelstrips",
         account: "6560",
         vatType: "HIGH",
         netPrice: 31120,
         vat: 7780,
       }),
       expect.objectContaining({
-        description: "#3 Taxi Værnes",
+        description: "Reiseutlegg - Kari Testesen: #3 Taxi Værnes",
         account: "7140",
         vatType: "LOW",
         netPrice: 45714,
@@ -198,12 +220,73 @@ describe("the purchase", () => {
     expect(plan.gross).toBe(report.total)
   })
 
-  test("dated the last receipt, due 14 days after the report, named after the person", () => {
-    expect(plan).toMatchObject({
-      reference: "Utlegg 2030-11-06 Kari Testesen",
-      date: "2030-10-10",
-      dueDate: "2030-11-20",
+  test("dated the last receipt, named after the person, without a due date", () => {
+    expect(plan).toMatchObject({ reference: "Utlegg 2030-11-06 Kari Testesen", date: "2030-11-06" })
+    expect(plan).not.toHaveProperty("dueDate")
+  })
+
+  test("a line per category, named after it and the person, the net from the summed gross", () => {
+    const p = buildUtleggPlan(report, utlegg, { moves: { "#3": "materiell" }, rates: { "#3": 25 } })
+    expect(p.purchaseLines).toEqual([
+      expect.objectContaining({
+        ns: [1],
+        description: "Utlegg mat til crew - Kari Testesen",
+        account: "5990",
+        vatType: "NONE",
+        netPrice: 245050,
+      }),
+      {
+        key: "materiell|6560|HIGH|25|true",
+        ns: [2, 3],
+        standardText: "Materiellutlegg - Kari Testesen",
+        personText: "Teip og kabelstrips; Taxi Værnes",
+        rate: 25,
+        deduct: true,
+        gross: 90100,
+        description: "Materiellutlegg - Kari Testesen",
+        account: "6560",
+        vatType: "HIGH",
+        netPrice: 72080,
+        vat: 18020,
+      },
+    ])
+    expect(p.purchaseLines.reduce((s, l) => s + l.gross, 0)).toBe(p.gross)
+  })
+
+  test("a line can use the person's text or the user's own; empty means the standard", () => {
+    const p = buildUtleggPlan(report, utlegg, {
+      moves: { "#3": "materiell" },
+      rates: { "#3": 25 },
+      texts: {
+        "materiell|6560|HIGH|25|true": "Teip og kabelstrips; Taxi Værnes",
+        "crew|5990|NONE|undefined|false": "  ",
+      },
     })
+    expect(p.purchaseLines.map((l) => l.description)).toEqual([
+      "Utlegg mat til crew - Kari Testesen",
+      "Teip og kabelstrips; Taxi Værnes",
+    ])
+    const own = buildUtleggPlan(report, utlegg, {
+      split: { "#2": true },
+      texts: { "#2": "Gaffateip til scenen" },
+    })
+    expect(own.purchaseLines.find((l) => l.key === "#2")).toMatchObject({
+      description: "Gaffateip til scenen",
+      personText: "Teip og kabelstrips",
+    })
+  })
+
+  test("a receipt split out keeps a line of its own, named after the receipt", () => {
+    const p = buildUtleggPlan(report, utlegg, {
+      moves: { "#3": "materiell" },
+      rates: { "#3": 25 },
+      split: { "#3": true },
+    })
+    expect(p.purchaseLines.map((l) => [l.ns, l.description, l.netPrice])).toEqual([
+      [[1], "Utlegg mat til crew - Kari Testesen", 245050],
+      [[2], "Materiellutlegg - Kari Testesen", 31120],
+      [[3], "Materiellutlegg - Kari Testesen: #3 Taxi Værnes", 40960],
+    ])
   })
 
   test("the user moves a receipt and picks its rate and account", () => {
@@ -240,7 +323,7 @@ describe("the purchase", () => {
     expect(p.lines[0]).toMatchObject({
       vatType: "NONE",
       netPrice: 27484,
-      description: "#1 Teip i Berlin (EUR)",
+      description: "Materiellutlegg - Kari Testesen: #1 Teip i Berlin (EUR)",
     })
   })
 
@@ -287,7 +370,7 @@ describe("the recipe in the repo", () => {
       deduct: false,
       vatType: "NONE",
       vat: 0,
-      description: "#1 Diverse greier",
+      description: "Utlegg - Kari Testesen: #1 Diverse greier",
     })
   })
 
@@ -345,6 +428,7 @@ describe("checks", () => {
     const r = await parseUtleggPdf(
       utleggPdf({
         ...BASE,
+        generated: "06.01.2031",
         receipts: [
           { description: "Taxi", date: "28.12.2030", amount: 1000 },
           { description: "Taxi", date: "02.01.2031", amount: 1000 },
@@ -352,10 +436,28 @@ describe("checks", () => {
       }),
     )
     const { checks, plan } = prepareUtlegg({ report: r, description: "test" }, utlegg)
-    expect(plan.date).toBe("2031-01-02")
-    expect(check(checks, "Kvitteringene er fra samme mva-termin")).toMatchObject({
-      ok: false,
-      detail: "Kvitteringer fra 2030 og 2031; kjøpet dateres 2031-01-02",
+    expect(plan.date).toBe("2031-01-06")
+    expect(check(checks, "Kvitteringene er fra samme mva-termin")).toMatchObject({ ok: false })
+    expect(check(checks, "Kvitteringene er fra samme år som kjøpet")).toMatchObject({
+      ok: true,
+      detail: "Kvitteringer fra 2030 og 2031; kjøpet dateres 2031-01-06",
+      note: "Kostnaden hører til 2030. Periodiser den tilbake, eller ta det i årsavslutningen.",
+    })
+  })
+
+  test("receipts from last year in a report from this year", async () => {
+    const r = await parseUtleggPdf(
+      utleggPdf({
+        ...BASE,
+        generated: "06.01.2031",
+        receipts: [{ description: "Taxi", date: "28.12.2030", amount: 1000 }],
+      }),
+    )
+    const { checks } = prepareUtlegg({ report: r, description: "test" }, utlegg)
+    expect(check(checks, "Kvitteringene er fra samme mva-termin")).toMatchObject({ ok: true })
+    expect(check(checks, "Kvitteringene er fra samme år som kjøpet")).toMatchObject({
+      ok: true,
+      note: "Kostnaden hører til 2030. Periodiser den tilbake, eller ta det i årsavslutningen.",
     })
   })
 
@@ -417,11 +519,7 @@ type Client = Pick<
 >
 
 function fakeFiken(
-  state: {
-    contacts?: Contact[]
-    purchases?: PurchaseResult[]
-    drafts?: { draftId: number; invoiceNumber?: string }[]
-  } = {},
+  state: { contacts?: Contact[]; purchases?: PurchaseResult[]; drafts?: DraftResult[] } = {},
 ) {
   const calls: { method: string; args: unknown[] }[] = []
   const contacts = [...(state.contacts ?? [KARI])]
@@ -569,7 +667,35 @@ describe("Fiken", () => {
     expect(calls.map((c) => c.method)).not.toContain("updateContact")
   })
 
-  test("refuses the same claim twice", async () => {
+  test("refuses the same claim twice: the same day and sum from the person", async () => {
+    const { client } = fakeFiken({
+      purchases: [
+        {
+          purchaseId: 1,
+          date: prepared.plan.date,
+          lines: [{ netPrice: prepared.plan.gross, vat: 0 }],
+        },
+      ],
+    })
+    const fiken = await inspectUtlegg(client, source, prepared.plan, { attach: true })
+    expect(utleggBlockers(prepared, fiken).join()).toMatch(/allerede bokført/)
+  })
+
+  test("refuses a claim already a draft with the same day and sum", async () => {
+    const { client } = fakeFiken({
+      drafts: [
+        {
+          draftId: 9,
+          invoiceIssueDate: prepared.plan.date,
+          lines: [{ gross: prepared.plan.gross }],
+        },
+      ],
+    })
+    const fiken = await inspectUtlegg(client, source, prepared.plan, { attach: true })
+    expect(fiken.existing).toEqual({ status: "draft", draftId: 9 })
+  })
+
+  test("refuses the same claim twice: booked before with our identifier", async () => {
     const { client } = fakeFiken({
       purchases: [
         { purchaseId: 1, identifier: prepared.plan.reference, date: prepared.plan.date, lines: [] },
@@ -646,7 +772,7 @@ describe("Fiken", () => {
     expect(result.total).toEqual({ actual: 8389, expected: 8389, currency: "EUR" })
   })
 
-  test("books one unpaid supplier purchase with a due date and attaches the report", async () => {
+  test("books one unpaid supplier purchase without invoice number or due date, with the report", async () => {
     const { client, calls } = fakeFiken()
     const fiken = await inspectUtlegg(client, source, prepared.plan, { attach: true })
     const result = await bookUtlegg(client, prepared, fiken, "create")
@@ -654,9 +780,7 @@ describe("Fiken", () => {
       method: "createPurchase",
       args: [
         {
-          identifier: "Utlegg 2030-11-06 Kari Testesen",
-          date: "2030-10-10",
-          dueDate: "2030-11-20",
+          date: "2030-11-06",
           kind: "supplier",
           paid: false,
           supplierId: 42,
@@ -664,6 +788,9 @@ describe("Fiken", () => {
         },
       ],
     })
+    const purchase = calls[0]!.args[0] as PurchaseRequest
+    expect(purchase).not.toHaveProperty("identifier")
+    expect(purchase).not.toHaveProperty("dueDate")
     expect(calls[1]).toMatchObject({
       method: "attachInboxDocument",
       args: [{ kind: "purchase", id: 500, unpaid: true }, 7001],
@@ -676,8 +803,9 @@ describe("Fiken", () => {
     const fiken = await inspectUtlegg(client, source, prepared.plan, { attach: true })
     await bookUtlegg(client, prepared, fiken, "draft")
     const draft = calls[0]!.args[0] as DraftRequest
+    expect(draft).not.toHaveProperty("invoiceNumber")
+    expect(draft).not.toHaveProperty("dueDate")
     expect(draft).toMatchObject({
-      invoiceNumber: "Utlegg 2030-11-06 Kari Testesen",
       contactId: 42,
       cash: false,
       paid: false,

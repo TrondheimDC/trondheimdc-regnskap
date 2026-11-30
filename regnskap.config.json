@@ -149,9 +149,8 @@
     ]
   },
   "utlegg": {
-    "$comment": "Utleggsrapporter fra utleggsskjemaet (én PDF per krav). Ett leverandørkjøp per krav med personen som leverandør, én linje per kvittering. Utlegg føres uten mva-fradrag, slik regnskapsfører har gjort (kvitteringen står på personen). Første regel som passer bestemmer kategorien; kategori, konto og mva-sats kan endres i gjennomgangen. «Støtte til meetups» er penger vi gir til en annen part (f.eks. en meetup-gruppes Meetup.com-abonnement), ikke foreningens egne abonnement.",
+    "$comment": "Utleggsrapporter fra utleggsskjemaet (én PDF per krav). Ett leverandørkjøp per krav med personen som leverandør, én linje per kategori («Reiseutlegg - Navn», teksten er lineText). Utlegg føres uten mva-fradrag, slik regnskapsfører har gjort (kvitteringen står på personen). Første regel som passer bestemmer kategorien; kategori, konto og mva-sats kan endres i gjennomgangen. «Støtte til meetups» er penger vi gir til en annen part (f.eks. en meetup-gruppes Meetup.com-abonnement), ikke foreningens egne abonnement.",
     "inboxName": "expense-report",
-    "dueDays": 14,
     "minTdc": {
       "$comment": "Min TDC signerer utleggsrapportene den laster opp til innboksen. Med Min TDCs offentlige nøkkel (base64 SPKI, «pnpm report-key» i trondheimdc-min) viser gjennomgangen om rapporten er verifisert. Aldri den private nøkkelen. Legg den inn som \"publicKey\"."
     },
@@ -159,6 +158,7 @@
       {
         "id": "reise",
         "label": "Reise og transport (speakere)",
+        "lineText": "Reiseutlegg",
         "account": "7145",
         "rate": 12,
         "deduct": false
@@ -166,6 +166,7 @@
       {
         "id": "overnatting",
         "label": "Overnatting",
+        "lineText": "Overnattingsutlegg",
         "account": "7140",
         "rate": 12,
         "deduct": false
@@ -173,6 +174,7 @@
       {
         "id": "servering",
         "label": "Møter og servering",
+        "lineText": "Serveringsutlegg",
         "account": "6860",
         "rate": 15,
         "deduct": false
@@ -180,6 +182,7 @@
       {
         "id": "crew",
         "label": "Mat til crew og frivillige",
+        "lineText": "Utlegg mat til crew",
         "account": "5990",
         "rate": 15,
         "deduct": false
@@ -187,6 +190,7 @@
       {
         "id": "representasjon",
         "label": "Middag og representasjon",
+        "lineText": "Representasjonsutlegg",
         "account": "7350",
         "rate": 25,
         "deduct": false
@@ -194,6 +198,7 @@
       {
         "id": "materiell",
         "label": "Materiell og rekvisita",
+        "lineText": "Materiellutlegg",
         "account": "6560",
         "rate": 25,
         "deduct": false
@@ -201,6 +206,7 @@
       {
         "id": "utstyr",
         "label": "Utstyr (printere, skjermer o.l.)",
+        "lineText": "Utstyrsutlegg",
         "account": "6551",
         "rate": 25,
         "deduct": false
@@ -208,6 +214,7 @@
       {
         "id": "programvare",
         "label": "Programvare og abonnement for foreningen",
+        "lineText": "Programvareutlegg",
         "account": "6553",
         "rate": 25,
         "deduct": false
@@ -215,6 +222,7 @@
       {
         "id": "meetup-stotte",
         "label": "Støtte til meetups (f.eks. Meetup.com-abonnement)",
+        "lineText": "Utlegg meetup-støtte",
         "account": "7440",
         "rate": 0,
         "deduct": false
@@ -222,6 +230,7 @@
       {
         "id": "profilering",
         "label": "Profilering (t-skjorter, merch)",
+        "lineText": "Profileringsutlegg",
         "account": "7321",
         "rate": 25,
         "deduct": false
@@ -229,6 +238,7 @@
       {
         "id": "annet",
         "label": "Annet",
+        "lineText": "Utlegg",
         "account": "7798",
         "deduct": false
       }

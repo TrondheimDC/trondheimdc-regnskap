@@ -125,11 +125,13 @@ const HotelConfig = z
   })
 export type HotelConfig = z.infer<typeof HotelConfig>
 
-/** A kind of utlegg (expense claim); every receipt in it becomes one line on the person's purchase. */
+/** A kind of utlegg (expense claim); its receipts share one line on the person's purchase. */
 const UtleggCategory = z.object({
   id: CategoryId,
   /** Shown in the review, e.g. "Reise og transport". */
   label: z.string().min(1).max(150),
+  /** Starts the line text in Fiken: "Reiseutlegg" gives "Reiseutlegg - Kari Nordmann". Default "Utlegg". */
+  lineText: z.string().min(1).max(60).optional(),
   /** Our expense account. Can be changed per claim in the review. */
   account: AccountCode,
   /**
@@ -150,15 +152,13 @@ const UtleggRule = z.object({
 
 /**
  * Utleggsrapporter from the utlegg form (one PDF per claim): one supplier purchase per claim, with
- * the person as supplier (2400:XXXXX) and a line per receipt. The økonomiansvarlig pays it from Fiken.
+ * the person as supplier (2400:XXXXX) and a line per category. The økonomiansvarlig pays it from Fiken.
  */
 const UtleggConfig = z
   .object({
     /** Substring of the inbox document's name or filename, e.g. "expense-report". */
     /** Substring(s) of the inbox document's name or filename, e.g. "expense-report" (v1) and "utleggsrapport" (v2). */
     inboxName: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
-    /** Due date: this many days after the report was made. */
-    dueDays: z.int().min(0).max(90).default(14),
     categories: z.array(UtleggCategory).min(1),
     rules: z.array(UtleggRule),
     /**

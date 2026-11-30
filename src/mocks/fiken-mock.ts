@@ -178,8 +178,13 @@ function createState() {
     ],
     sales: [] as Record<string, unknown>[],
     purchases: [] as Record<string, unknown>[],
-    saleDrafts: [] as { draftId: number; invoiceNumber: string }[],
-    purchaseDrafts: [] as { draftId: number; invoiceNumber: string }[],
+    saleDrafts: [] as { draftId: number; invoiceNumber?: string }[],
+    purchaseDrafts: [] as {
+      draftId: number
+      invoiceNumber?: string
+      invoiceIssueDate: string
+      lines: { gross: number }[]
+    }[],
     journalEntries: [] as JournalEntry[],
   }
 }
@@ -427,7 +432,12 @@ export const handlers = [
   http.post(`${C}/purchases/drafts`, async ({ request }) => {
     const body = (await request.json()) as DraftRequest
     const draftId = state.id()
-    state.purchaseDrafts.push({ draftId, invoiceNumber: body.invoiceNumber })
+    state.purchaseDrafts.push({
+      draftId,
+      invoiceNumber: body.invoiceNumber,
+      invoiceIssueDate: body.invoiceIssueDate,
+      lines: body.lines.map((l) => ({ gross: l.gross })),
+    })
     return created("/purchases/drafts", draftId)
   }),
   http.post(`${C}/sales/:id/accruals`, () => created("/accruals", state.id())),

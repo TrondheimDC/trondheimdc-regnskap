@@ -4,8 +4,9 @@
 //   utleggBlockers()  what stops booking with the current choices (pure)
 //   bookUtlegg()      the person as a new supplier if needed, then the purchase or a draft, with
 //                     the report attached
-// The purchase is unpaid with a due date: the økonomiansvarlig pays it from Fiken, and the payment
-// is matched in bankavstemmingen like any supplier invoice. Nothing here prints or prompts.
+// The purchase is unpaid, without invoice number or due date (an utlegg is no invoice): the
+// økonomiansvarlig pays it from Fiken, and the payment is matched in bankavstemmingen like any
+// supplier purchase. Nothing here prints or prompts.
 
 import type { UtleggConfig } from "./config.ts"
 import type {
@@ -24,7 +25,7 @@ import {
   parseUtleggPdf,
   type UtleggChoices,
   type UtleggPlan,
-  type UtleggPlanLine,
+  type UtleggPurchaseLine,
   type Utleggsrapport,
 } from "./utlegg.ts"
 import { type Check, verifyUtlegg } from "./verify.ts"
@@ -218,7 +219,10 @@ export async function inspectUtlegg(
   }
 }
 
-/** The claim already in Fiken: a purchase from the person with our identifier, or the same day and sum. */
+/**
+ * The claim already in Fiken: a purchase from the person on the same day with the same sum (or,
+ * booked before we left it out, our identifier), or a purchase draft with the same day and sum.
+ */
 async function findUtleggPurchase(
   client: Fiken,
   plan: UtleggPlan,
@@ -241,7 +245,11 @@ async function findUtleggPurchase(
         identifier: same.identifier ?? undefined,
       }
   }
-  const draft = (await client.purchaseDrafts()).find((d) => d.invoiceNumber === plan.reference)
+  const draft = (await client.purchaseDrafts()).find(
+    (d) =>
+      d.invoiceNumber === plan.reference ||
+      (d.invoiceIssueDate === plan.date && d.lines.reduce((s, l) => s + l.gross, 0) === total),
+  )
   return draft ? { status: "draft", draftId: draft.draftId } : undefined
 }
 
@@ -270,7 +278,7 @@ export function utleggBlockers(prepared: UtleggPrepared, fiken: UtleggFikenState
 }
 
 /** The lines as sent to Fiken, without our own fields. */
-export function utleggOrderLines(lines: UtleggPlanLine[]): OrderLine[] {
+export function utleggOrderLines(lines: UtleggPurchaseLine[]): OrderLine[] {
   return lines.map(({ description, netPrice, vat, account, vatType }) => ({
     description,
     netPrice,
@@ -281,7 +289,7 @@ export function utleggOrderLines(lines: UtleggPlanLine[]): OrderLine[] {
 }
 
 /** The same lines for a purchase in another currency: amounts in that currency. */
-export function utleggCurrencyLines(lines: UtleggPlanLine[]): CurrencyOrderLine[] {
+export function utleggCurrencyLines(lines: UtleggPurchaseLine[]): CurrencyOrderLine[] {
   return lines.map(({ description, netPrice, vat, account, vatType }) => ({
     description,
     netPriceInCurrency: netPrice,
@@ -312,7 +320,7 @@ export interface UtleggBookResult {
 
 /**
  * Creates the person as supplier if needed, then books the claim as one unpaid supplier purchase
- * (or a draft) with the report attached. Callers must have shown the plan and checks and gotten
+ * (or a draft), without invoice number or due date, with the report attached. Callers must have shown the plan and checks and gotten
  * confirmation. Refuses if anything blocks.
  */
 export async function bookUtlegg(
@@ -348,15 +356,13 @@ export async function bookUtlegg(
 
   if (mode === "draft") {
     const draftId = await client.createPurchaseDraft({
-      invoiceNumber: plan.reference,
       invoiceIssueDate: plan.date,
-      dueDate: plan.dueDate,
       cash: false,
       paid: false,
       currency: plan.currency,
       contactId: supplierId,
       // Draft lines are in the draft's currency.
-      lines: plan.lines.map((l) => ({
+      lines: plan.purchaseLines.map((l) => ({
         text: l.description,
         vatType: l.vatType,
         incomeAccount: l.account,
@@ -373,9 +379,7 @@ export async function bookUtlegg(
   }
 
   const purchase = {
-    identifier: plan.reference,
     date: plan.date,
-    dueDate: plan.dueDate,
     kind: "supplier" as const,
     paid: false,
     currency: plan.currency,
@@ -383,12 +387,10 @@ export async function bookUtlegg(
   }
   const purchaseId = await client.createPurchase(
     plan.currency === "NOK"
-      ? { ...purchase, lines: utleggOrderLines(plan.lines) }
-      : { ...purchase, lines: utleggCurrencyLines(plan.lines) },
+      ? { ...purchase, lines: utleggOrderLines(plan.purchaseLines) }
+      : { ...purchase, lines: utleggCurrencyLines(plan.purchaseLines) },
   )
-  step(
-    `Kjøp bokført som gjeld til ${person.contact.name} (id ${purchaseId}), forfall ${plan.dueDate}`,
-  )
+  step(`Kjøp bokført som gjeld til ${person.contact.name} (id ${purchaseId})`)
   if (fiken.doc) {
     await client.attachInboxDocument(
       { kind: "purchase", id: purchaseId, unpaid: true },

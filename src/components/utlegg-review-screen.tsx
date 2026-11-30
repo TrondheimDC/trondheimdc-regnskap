@@ -91,9 +91,11 @@ interface Choices {
   moves: Record<string, string>
   rates: Record<string, VatRate>
   accounts: Record<string, string>
+  split: Record<string, boolean>
+  texts: Record<string, string>
 }
 
-const NO_CHOICES: Choices = { moves: {}, rates: {}, accounts: {} }
+const NO_CHOICES: Choices = { moves: {}, rates: {}, accounts: {}, split: {}, texts: {} }
 
 export function UtleggReviewScreen({
   client,
@@ -302,7 +304,7 @@ function ConfirmDialog({
         {
           icon: <ReceiptText />,
           label: `Kjøp fra ${source.report.name}`,
-          detail: `${plan.lines.length} kvitteringer · forfall ${formatDay(plan.dueDate)}`,
+          detail: `${plan.lines.length} kvitteringer på ${plan.purchaseLines.length} ${plan.purchaseLines.length === 1 ? "linje" : "linjer"}`,
           amount: plan.gross,
           currency: plan.currency,
         },
@@ -367,7 +369,11 @@ function UtleggReview({
     },
     [marks],
   )
-  const changed = Object.keys(choices.moves).length + Object.keys(choices.rates).length
+  const changed =
+    Object.keys(choices.moves).length +
+    Object.keys(choices.rates).length +
+    Object.values(choices.split).filter(Boolean).length +
+    Object.keys(choices.texts).length
 
   return (
     <MarkProvider marks={marks} onReveal={revealPdf}>
@@ -412,7 +418,9 @@ function UtleggReview({
                   <Button
                     variant="ghost"
                     size="xs"
-                    onClick={() => onChoices({ ...choices, moves: {}, rates: {} })}
+                    onClick={() =>
+                      onChoices({ ...choices, moves: {}, rates: {}, split: {}, texts: {} })
+                    }
                     className="text-[var(--color-fg-base)]/70"
                   >
                     <Undo2 className="size-3.5" aria-hidden />
@@ -427,7 +435,8 @@ function UtleggReview({
               {source.report.format === 2
                 ? "Kategorien er den personen valgte i skjemaet."
                 : "Oppskriften foreslår kategori ut fra beskrivelsen."}{" "}
-              Flytt en kvittering hvis den hører hjemme et annet sted.{" "}
+              Flytt en kvittering hvis den hører hjemme et annet sted. Kvitteringene i samme
+              kategori blir én linje i Fiken, med mindre du gir en egen linje.{" "}
               {plan.placements.some((p) => p.needsRate)
                 ? "Mva-satsen leses fra kvitteringen når den har tekst, ellers settes den etter kategori."
                 : "Utlegg føres uten mva-fradrag: hele beløpet går på kontoen."}
@@ -444,6 +453,10 @@ function UtleggReview({
                   }
                   onRate={(r) =>
                     onChoices({ ...choices, rates: { ...choices.rates, [`#${p.row.n}`]: r } })
+                  }
+                  split={choices.split[`#${p.row.n}`] === true}
+                  onSplit={(v) =>
+                    onChoices({ ...choices, split: { ...choices.split, [`#${p.row.n}`]: v } })
                   }
                   onShow={
                     p.row.pages[0] !== undefined ? () => showPage(p.row.pages[0]!) : undefined
@@ -468,7 +481,17 @@ function UtleggReview({
 
           <div className="flex flex-col gap-3">
             <SectionLabel>Kjøpet</SectionLabel>
-            <PurchaseCard plan={plan} name={source.report.name} />
+            <PurchaseCard
+              plan={plan}
+              texts={choices.texts}
+              onText={(key, text) => {
+                const { [key]: _, ...texts } = choices.texts
+                onChoices({
+                  ...choices,
+                  texts: text === undefined ? texts : { ...texts, [key]: text },
+                })
+              }}
+            />
           </div>
 
           <ChecksCard
@@ -538,8 +561,10 @@ function Totals({
 }) {
   const { report } = source
   const items = [
-    { label: "Dato (siste kvittering)", value: plan.date ? formatDay(plan.date) : "–" },
-    { label: "Forfall", value: formatDay(plan.dueDate) },
+    {
+      label: report.generated ? "Dato (rapporten)" : "Dato (siste kvittering)",
+      value: plan.date ? formatDay(plan.date) : "–",
+    },
     {
       label: "Total",
       value: report.total !== undefined ? formatMoney(report.total, plan.currency) : "–",
@@ -555,7 +580,7 @@ function Totals({
         </p>
         <StatusBadge blocked={blocked} failed={failed} />
       </div>
-      <dl className="grid gap-x-4 gap-y-2 @xl:grid-cols-3">
+      <dl className="grid gap-x-4 gap-y-2 @xl:grid-cols-2">
         {items.map((item) => (
           <div
             key={item.label}
@@ -719,6 +744,8 @@ function ReceiptRow({
   plan,
   onCategory,
   onRate,
+  split,
+  onSplit,
   onShow,
 }: {
   utlegg: UtleggConfig
@@ -726,6 +753,9 @@ function ReceiptRow({
   plan: UtleggPlan
   onCategory: (category: string) => void
   onRate: (rate: VatRate) => void
+  /** The receipt has a line of its own on the purchase instead of sharing its category's. */
+  split: boolean
+  onSplit: (split: boolean) => void
   onShow?: () => void
 }) {
   const marks = useMarksFor([`row:${p.row.n}`])
@@ -811,6 +841,16 @@ function ReceiptRow({
             .filter(Boolean)
             .join(" · ")}
         </p>
+        <div className="mt-3 flex items-center gap-2">
+          <Checkbox
+            id={`split-${p.row.n}`}
+            checked={split}
+            onCheckedChange={(v) => onSplit(v === true)}
+          />
+          <Label htmlFor={`split-${p.row.n}`} className="text-sm font-normal">
+            Egen linje i Fiken
+          </Label>
+        </div>
       </Card>
     </li>
   )
@@ -865,17 +905,33 @@ function AccountsCard({
   )
 }
 
-function PurchaseCard({ plan, name }: { plan: UtleggPlan; name: string }) {
+function PurchaseCard({
+  plan,
+  texts,
+  onText,
+}: {
+  plan: UtleggPlan
+  /** What the user typed per line, as typed (also empty). */
+  texts: Record<string, string>
+  /** `undefined` goes back to the standard text. */
+  onText: (key: string, text: string | undefined) => void
+}) {
   const total = useMarksFor(["total"])
   return (
     <Card
       icon={<ReceiptText />}
       title="Leverandørkjøp"
-      subtitle={`Ikke betalt · ${name} · referanse ${plan.reference}`}
+      subtitle={`Ikke betalt · ${plan.reference}`}
     >
       <ul className="mt-4 flex flex-col gap-1">
-        {plan.lines.map((l) => (
-          <PurchaseLine key={l.n} line={l} currency={plan.currency} />
+        {plan.purchaseLines.map((l) => (
+          <PurchaseLine
+            key={l.key}
+            line={l}
+            currency={plan.currency}
+            text={texts[l.key]}
+            onText={(text) => onText(l.key, text)}
+          />
         ))}
       </ul>
       <div className="mt-3 flex items-baseline justify-between gap-3 border-t border-white/10 pt-3">
@@ -893,24 +949,26 @@ function PurchaseCard({ plan, name }: { plan: UtleggPlan; name: string }) {
 function PurchaseLine({
   line: l,
   currency,
+  text,
+  onText,
 }: {
-  line: UtleggPlan["lines"][number]
+  line: UtleggPlan["purchaseLines"][number]
   currency: string
+  /** The user's text, as typed; empty falls back to the standard text in Fiken. */
+  text?: string
+  onText: (text: string | undefined) => void
 }) {
-  const marks = useMarksFor([`row:${l.n}`])
+  const marks = useMarksFor(l.ns.map((n) => `row:${n}`))
   return (
-    <MarkRow marks={marks} className="py-1.5">
+    <MarkRow marks={marks} className="py-2">
       <div className="flex items-start justify-between gap-3">
-        <span className="min-w-0">
-          <span className="block font-semibold">{l.description}</span>
-          <span className="block text-sm text-[var(--color-fg-base)]/60">
-            Konto {l.account} ·{" "}
-            {l.rate === undefined
-              ? "uten mva-fradrag"
-              : l.rate === 0
-                ? "uten mva"
-                : `${RATE_LABEL(l.rate)}, ${l.deduct ? "fradrag" : "uten fradrag"}`}
-          </span>
+        <span className="min-w-0 text-sm text-[var(--color-fg-base)]/60">
+          {l.ns.map((n) => `#${n}`).join(", ")} · Konto {l.account} ·{" "}
+          {l.rate === undefined
+            ? "uten mva-fradrag"
+            : l.rate === 0
+              ? "uten mva"
+              : `${RATE_LABEL(l.rate)}, ${l.deduct ? "fradrag" : "uten fradrag"}`}
         </span>
         <span className="flex shrink-0 flex-col items-end gap-1">
           <MarkedAmount marks={[]}>{formatMoney(l.netPrice, currency)}</MarkedAmount>
@@ -920,6 +978,34 @@ function PurchaseLine({
             </MarkedAmount>
           ) : null}
         </span>
+      </div>
+      {/* Fiken's line text is one line of up to 200 characters; the field wraps it to read it. */}
+      <textarea
+        aria-label={`Linjetekst i Fiken for ${l.ns.map((n) => `#${n}`).join(", ")}`}
+        value={text ?? l.description}
+        placeholder={l.standardText}
+        maxLength={200}
+        rows={1}
+        onChange={(e) => onText(e.target.value.replace(/\s*\n\s*/g, " "))}
+        className="mt-2 block w-full resize-none rounded-lg border border-white/15 bg-transparent px-3 py-2 font-semibold outline-none [field-sizing:content] placeholder:font-normal placeholder:text-[var(--color-fg-base)]/40 focus-visible:border-[var(--color-fg-brand)]"
+      />
+      <div className="-ml-2 mt-1 flex flex-wrap items-center gap-1">
+        <Button
+          variant="ghost"
+          size="xs"
+          disabled={l.description === l.personText}
+          onClick={() => onText(l.personText)}
+        >
+          Personens tekst
+        </Button>
+        <Button
+          variant="ghost"
+          size="xs"
+          disabled={text === undefined}
+          onClick={() => onText(undefined)}
+        >
+          Standardtekst
+        </Button>
       </div>
     </MarkRow>
   )

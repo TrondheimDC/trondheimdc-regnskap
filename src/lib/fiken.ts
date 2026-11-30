@@ -52,7 +52,8 @@ export interface CurrencyOrderLine {
 }
 
 export interface PurchaseRequest {
-  identifier: string
+  /** The supplier's invoice number; none for an utlegg. */
+  identifier?: string
   date: string
   kind: "cash_purchase" | "supplier"
   paid: boolean
@@ -87,7 +88,7 @@ export interface Payment {
 }
 
 export interface DraftRequest {
-  invoiceNumber: string
+  invoiceNumber?: string
   invoiceIssueDate: string
   cash: boolean
   paid: boolean
@@ -172,7 +173,11 @@ export type PurchaseResult = z.infer<typeof PurchaseResult>
 const DraftResult = z.object({
   draftId: z.number(),
   invoiceNumber: z.string().nullish(),
+  invoiceIssueDate: z.string().nullish(),
+  /** Gross in the draft's currency. */
+  lines: z.array(z.object({ gross: z.number() })).default([]),
 })
+export type DraftResult = z.infer<typeof DraftResult>
 
 const InboxDocument = z.object({
   documentId: z.number(),

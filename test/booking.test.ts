@@ -20,6 +20,7 @@ import { parseReportPdf } from "../src/lib/checkin.ts"
 import { Config } from "../src/lib/config.ts"
 import type {
   DraftRequest,
+  DraftResult,
   Fiken,
   GeneralJournalEntryRequest,
   InboxDocument,
@@ -140,8 +141,8 @@ class FakeFiken implements Client {
   async inbox() {
     return [DOC]
   }
-  saleDraftList: { draftId: number; invoiceNumber?: string }[] = []
-  purchaseDraftList: { draftId: number; invoiceNumber?: string }[] = []
+  saleDraftList: DraftResult[] = []
+  purchaseDraftList: DraftResult[] = []
   async saleDrafts() {
     return this.saleDraftList
   }
@@ -444,7 +445,7 @@ describe("inspectFiken", () => {
 
   test("a draft with our reference counts as in Fiken", async () => {
     const fake = new FakeFiken()
-    fake.purchaseDraftList.push({ draftId: 7, invoiceNumber: "Checkin 2026-03" })
+    fake.purchaseDraftList.push({ draftId: 7, invoiceNumber: "Checkin 2026-03", lines: [] })
     const p = await prepared()
     const state = await inspect(fake, p)
     expect(state.existing).toEqual({ purchase: { status: "draft", draftId: 7 } })

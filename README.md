@@ -1,6 +1,6 @@
 # TDC Regnskap
 
-Books Checkin's monthly accounting report in Fiken: one sale (ticket revenue), one purchase (Checkin fees), and one fri postering per payout to the bank. Also books the hotel's conference invoice as one supplier purchase, split into categories. And books utleggsrapporter (expense claims) from the utlegg form as one supplier purchase from the person, a line per receipt.
+Books Checkin's monthly accounting report in Fiken: one sale (ticket revenue), one purchase (Checkin fees), and one fri postering per payout to the bank. Also books the hotel's conference invoice as one supplier purchase, split into categories. And books utleggsrapporter (expense claims) from the utlegg form as one supplier purchase from the person, a line per category.
 
 It is a web app, live at https://regnskap.trondheimdc.no. Nothing is written to Fiken until the numbers have been checked and you confirm.
 
@@ -21,7 +21,7 @@ Open https://regnskap.trondheimdc.no (it works on a phone) and log in with Fiken
 
 | Tab | What it books |
 |---|---|
-| **Utlegg** | Utleggsrapporter in the Fiken inbox. One supplier purchase from the person, unpaid, a line per receipt. |
+| **Utlegg** | Utleggsrapporter in the Fiken inbox. One supplier purchase from the person, unpaid, a line per category. |
 | **Checkin** | The monthly regnskapsbilag from the Fiken inbox. A sale, a purchase and a fri postering per payout. A month already booked opens as a check against the bilag instead. |
 | **Hotell** | The hotel's conference invoice (EHF). One supplier purchase split into categories. |
 | **Ad hoc** | Any of the above as a local PDF, picked or dropped on the page. |

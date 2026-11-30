@@ -930,15 +930,26 @@ export function verifyUtlegg(report: Utleggsrapport, plan: UtleggPlan): Check[] 
     actual: 0,
     ok: terms.length <= 1,
     detail:
-      years.length > 1
-        ? `Kvitteringer fra ${years.join(" og ")}; kjøpet dateres ${plan.date}`
-        : terms.length > 1
-          ? `${terms.length} terminer; kjøpet og mva-fradraget dateres ${plan.date}`
-          : `Kjøpet dateres ${plan.date}, siste kvittering`,
-    hint:
-      years.length > 1
-        ? "Kostnaden havner i feil regnskapsår for de eldste kvitteringene. Be om ett krav per år."
-        : "Mva-fradraget for de eldste kvitteringene kommer en termin senere.",
+      terms.length > 1
+        ? `${terms.length} terminer; kjøpet og mva-fradraget dateres ${plan.date}`
+        : `Kjøpet dateres ${plan.date}, rapportens dato`,
+    hint: "Mva-fradraget for de eldste kvitteringene kommer en termin senere.",
+  })
+
+  // The purchase has the report's date. A receipt from an earlier year is that year's cost: a
+  // note to accrue it back (påløpt kostnad), never a stop.
+  const year = plan.date.slice(0, 4)
+  const earlier = years.filter((y) => y < year)
+  checks.push({
+    label: "Kvitteringene er fra samme år som kjøpet",
+    expected: 0,
+    actual: 0,
+    ok: true,
+    detail: `Kvitteringer fra ${years.join(" og ") || "–"}; kjøpet dateres ${plan.date}`,
+    note:
+      earlier.length > 0
+        ? `Kostnaden hører til ${earlier.join(" og ")}. Periodiser den tilbake, eller ta det i årsavslutningen.`
+        : undefined,
   })
 
   // Format 2 says how many receipts there are, and every receipt has its own pages.

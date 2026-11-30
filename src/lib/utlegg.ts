@@ -1,5 +1,6 @@
 // Reads an utleggsrapport (expense claim) made by the utlegg form (trondheimdc-utlegg) and turns
-// it into one supplier purchase: the person is the supplier, and each receipt is one line.
+// it into one supplier purchase: the person is the supplier, and each category is one line
+// ("Reiseutlegg - Kari Nordmann"); the user can give a receipt a line of its own.
 //
 // Page 1 has "Rapportinfo" (Navn:, Adresse:, E-post:, Kontonummer: or IBAN:, Utbetalingsvaluta:),
 // then a table # | Beskrivelse | Dato | Valutakurs | Beløp (NOK), with "Total: … NOK" under it
@@ -493,6 +494,10 @@ export interface UtleggChoices {
   rates?: Record<string, VatRate>
   /** Account per category id, overriding the recipe. */
   accounts?: Record<string, string>
+  /** Receipts that get a line of their own instead of sharing their category's. */
+  split?: Record<string, boolean>
+  /** Line text in Fiken per purchase line (`UtleggPurchaseLine.key`), instead of the standard. */
+  texts?: Record<string, string>
 }
 
 export interface UtleggPlacement {
@@ -569,19 +574,37 @@ export interface UtleggPlanLine extends OrderLine {
   gross: number
 }
 
+/** A line on the purchase in Fiken: a category's receipts, or one receipt split out. */
+export interface UtleggPurchaseLine extends OrderLine {
+  /** Names the line in `UtleggChoices.texts`: "#3" for a receipt split out, else its group. */
+  key: string
+  /** The receipts on this line. */
+  ns: number[]
+  /** "Reiseutlegg - Kari Nordmann", or with the receipt for one split out. */
+  standardText: string
+  /** What the person wrote: the receipts' descriptions. */
+  personText: string
+  rate?: VatRate
+  deduct: boolean
+  gross: number
+}
+
 export interface UtleggPlan {
   /**
-   * Purchase identifier, also used to find it again: "Utlegg UT-20261106-7KQ2 Kari Nordmann", or
-   * "Utlegg 2026-11-06 Kari Nordmann" for format 1.
+   * Names the claim in the review: "Utlegg UT-20261106-7KQ2 Kari Nordmann", or "Utlegg 2026-11-06
+   * Kari Nordmann" for format 1. Not sent to Fiken: an utlegg has no invoice number. Purchases
+   * booked before carry it as their identifier.
    */
   reference: string
-  /** The last receipt's date: the claim is complete then, and no cost lands before it happened. */
+  /** The report's date (the day the form made it); the last receipt's for a report without one. */
   date: string
-  dueDate: string
   /** The payout currency; amounts in the plan are in it. NOK, or EUR etc. for accounts abroad. */
   currency: string
   placements: UtleggPlacement[]
+  /** One per placed receipt. */
   lines: UtleggPlanLine[]
+  /** The lines as booked: one per category, account and VAT, plus the receipts split out. */
+  purchaseLines: UtleggPurchaseLine[]
   gross: number
   /** Receipts without a category, a rate or an amount: they stop the booking. */
   unplaced: UtleggPlacement[]
@@ -598,31 +621,94 @@ function deductsAny(deduct: boolean | VatRate[] | undefined) {
   return Array.isArray(deduct) ? deduct.length > 0 : deduct === true
 }
 
-function addDays(date: string, days: number): string {
-  const d = new Date(`${date}T12:00:00Z`)
-  d.setUTCDate(d.getUTCDate() + days)
-  return d.toISOString().slice(0, 10)
-}
+const rateSuffix = (rate: VatRate | undefined, deduct: boolean) =>
+  !deduct && rate !== undefined && rate !== 0 ? ` (${RATE_LABEL(rate)}, uten fradrag)` : ""
+
+/** "Reiseutlegg - Kari Nordmann": the category's line text and the person. */
+const linePrefix = (category: UtleggConfig["categories"][number], name: string) =>
+  `${category.lineText ?? "Utlegg"} - ${name.trim()}`
 
 /**
- * Line text in Fiken: "#2 Teip og kabelstrips", with the rate when the category deducts other
- * rates but not this one.
+ * A receipt's own line in Fiken: "Materiellutlegg - Kari Nordmann: #2 Teip og kabelstrips", with
+ * the currency of a foreign receipt, and the rate when the category deducts other rates but not
+ * this one.
  */
-function lineText(row: UtleggRow, rate: VatRate | undefined, deduct: boolean): string {
-  const suffix =
-    !deduct && rate !== undefined && rate !== 0 ? ` (${RATE_LABEL(rate)}, uten fradrag)` : ""
+function receiptText(prefix: string, row: UtleggRow, rate: VatRate | undefined, deduct: boolean) {
+  const suffix = rateSuffix(rate, deduct)
   const original = row.original ? ` (${row.original.currency})` : ""
   return (
-    `#${row.n} ${row.description}`.slice(0, 200 - suffix.length - original.length) +
+    `${prefix}: #${row.n} ${row.description}`.slice(0, 200 - suffix.length - original.length) +
     original +
     suffix
   )
 }
 
+/** The person's descriptions: "Taxi Værnes; Fly Oslo", cut with "…" at Fiken's 200 characters. */
+function personText(rows: UtleggRow[], rate: VatRate | undefined, deduct: boolean) {
+  const suffix = rateSuffix(rate, deduct)
+  const text = rows
+    .map((r) => `${r.description}${r.original ? ` (${r.original.currency})` : ""}`)
+    .join("; ")
+  const room = 200 - suffix.length
+  return (text.length > room ? `${text.slice(0, room - 1)}…` : text) + suffix
+}
+
 /**
- * One purchase line per receipt, on its category's account. A deducted line is booked with the
- * rate's VAT type and the net Fiken requires for the gross; a line without deduction as the gross
- * without VAT (vatType NONE), like the hotel invoice. A category that deducts nothing needs no rate.
+ * The purchase lines: a category's receipts on the same account and VAT share one line, named
+ * "Reiseutlegg - Kari Nordmann", with the net from the summed gross like Fiken. A receipt in
+ * `split` keeps its own line. A text in `texts` replaces the standard one.
+ */
+function purchaseLines(
+  lines: UtleggPlanLine[],
+  rows: UtleggRow[],
+  prefixes: Map<string, string>,
+  choices: Pick<UtleggChoices, "split" | "texts">,
+): UtleggPurchaseLine[] {
+  const split = choices.split ?? {}
+  const groups = new Map<string, UtleggPlanLine[]>()
+  for (const l of lines) {
+    const key = split[`#${l.n}`]
+      ? `#${l.n}`
+      : `${l.category}|${l.account}|${l.vatType}|${l.rate}|${l.deduct}`
+    groups.set(key, [...(groups.get(key) ?? []), l])
+  }
+  return [...groups.entries()].map(([key, group]) => {
+    const first = group[0]!
+    const gross = group.reduce((s, l) => s + l.gross, 0)
+    const net = first.deduct ? netFromGross(gross, first.vatType) : gross
+    const prefix = prefixes.get(first.category) ?? ""
+    const ns = group.map((l) => l.n)
+    const standardText = key.startsWith("#")
+      ? first.description
+      : `${prefix}${rateSuffix(first.rate, first.deduct)}`.slice(0, 200)
+    const own = choices.texts?.[key]?.trim().slice(0, 200)
+    return {
+      key,
+      ns,
+      standardText,
+      personText: personText(
+        rows.filter((r) => ns.includes(r.n)),
+        first.rate,
+        first.deduct,
+      ),
+      rate: first.rate,
+      deduct: first.deduct,
+      gross,
+      description: own || standardText,
+      account: first.account,
+      vatType: first.vatType,
+      netPrice: net,
+      vat: gross - net,
+    }
+  })
+}
+
+/**
+ * One purchase line per category ("Reiseutlegg - Kari Nordmann"), on its account, and one per
+ * receipt the user splits out; the user can use the person's text or write their own. A deducted
+ * line is booked with the rate's VAT type and the net Fiken requires for the gross; a line without
+ * deduction as the gross without VAT (vatType NONE), like the hotel invoice. A category that
+ * deducts nothing needs no rate.
  */
 export function buildUtleggPlan(
   report: Utleggsrapport,
@@ -653,7 +739,7 @@ export function buildUtleggPlan(
       rate,
       deduct,
       gross,
-      description: lineText(p.row, rate, deduct),
+      description: receiptText(linePrefix(category, report.name), p.row, rate, deduct),
       account: choices.accounts?.[category.id] ?? category.account,
       vatType: deduct && rate !== undefined ? VAT_TYPE_OF_RATE[rate] : "NONE",
       netPrice: net,
@@ -665,18 +751,20 @@ export function buildUtleggPlan(
     .map((r) => r.date)
     .filter(Boolean)
     .sort()
-  const date = dates.at(-1) ?? report.generated ?? ""
+  const date = report.generated ?? dates.at(-1) ?? ""
   return {
     // Format 2 has a report id, unique per claim; format 1 only the day and the name.
     reference: `Utlegg ${report.reportId ?? report.generated ?? date} ${report.name}`.slice(0, 100),
     date,
-    dueDate: addDays(
-      report.generated && report.generated > date ? report.generated : date,
-      utlegg.dueDays,
-    ),
     currency: report.payoutCurrency,
     placements,
     lines,
+    purchaseLines: purchaseLines(
+      lines,
+      report.rows,
+      new Map(utlegg.categories.map((c) => [c.id, linePrefix(c, report.name)])),
+      choices,
+    ),
     gross: lines.reduce((s, l) => s + l.gross, 0),
     unplaced,
     unknown: [...new Set(unknown)],

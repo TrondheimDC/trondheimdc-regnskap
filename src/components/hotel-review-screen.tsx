@@ -911,7 +911,9 @@ export function ChecksCard({
   subtitle?: string
 }) {
   const failed = checks.filter((c) => !c.ok)
-  const passed = checks.filter((c) => c.ok)
+  // Passing checks with a note stay in view next to the deviations; the rest fold away.
+  const noted = checks.filter((c) => c.ok && c.note)
+  const passed = checks.filter((c) => c.ok && !c.note)
   return (
     <div className="flex flex-col gap-3">
       <SectionLabel>Kontroller</SectionLabel>
@@ -930,12 +932,21 @@ export function ChecksCard({
       ) : null}
       <Card
         icon={<ListChecks />}
-        title={failed.length === 0 ? "Alt stemmer" : `${failed.length} av ${checks.length} avviker`}
+        title={
+          <>
+            {failed.length === 0 ? "Alt stemmer" : `${failed.length} av ${checks.length} avviker`}
+            {noted.length > 0 ? (
+              <Badge className="ml-2 bg-[var(--color-fg-warning)]/15 align-middle text-[var(--color-fg-warning)]">
+                {noted.length} {noted.length === 1 ? "merknad" : "merknader"}
+              </Badge>
+            ) : null}
+          </>
+        }
         subtitle={subtitle}
       >
-        {failed.length > 0 ? (
+        {failed.length + noted.length > 0 ? (
           <ul className="mt-4 flex flex-col gap-3">
-            {failed.map((c) => (
+            {[...failed, ...noted].map((c) => (
               <CheckRow key={c.label} check={c} />
             ))}
           </ul>
@@ -946,7 +957,7 @@ export function ChecksCard({
               className="size-4 shrink-0 transition-transform group-open:rotate-90"
               aria-hidden
             />
-            {failed.length === 0
+            {failed.length + noted.length === 0
               ? `Vis de ${checks.length} kontrollene`
               : `Vis de ${passed.length} som stemmer`}
           </summary>

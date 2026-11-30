@@ -7,6 +7,7 @@ import { Config } from "../src/lib/config.ts"
 import type {
   Contact,
   DraftRequest,
+  DraftResult,
   EhfDocument,
   Fiken,
   PurchaseRequest,
@@ -387,7 +388,7 @@ function fakeFiken(
   state: {
     ehf?: EhfDocument[]
     purchases?: PurchaseResult[]
-    drafts?: { draftId: number; invoiceNumber?: string }[]
+    drafts?: DraftResult[]
     accounts?: { code: string; name: string }[]
   } = {},
 ) {
@@ -471,7 +472,7 @@ describe("Fiken", () => {
         purchases: [{ purchaseId: 1, identifier: "Faktura 90000000001", lines: [] }],
       }),
       fakeFiken({ ehf: [{ ...EHF, status: "processed", purchaseId: 2 }] }),
-      fakeFiken({ drafts: [{ draftId: 3, invoiceNumber: "90000000001" }] }),
+      fakeFiken({ drafts: [{ draftId: 3, invoiceNumber: "90000000001", lines: [] }] }),
     ]
     for (const { client } of booked) {
       const fiken = await inspectHotel(client, hotel, source, { attach: true })
