@@ -8,9 +8,9 @@ import type { OrderLine, VatType } from "./fiken.ts"
 export interface CheckinReport {
   /** "YYYY-MM" */
   month: string
-  /** Ticket revenue; becomes one sale. */
+  /** Ticket revenue; becomes one sale. A month without sales has none. */
   revenue: { description: string; net: number; vatType: VatType }[]
-  /** Checkin fees; becomes one purchase. */
+  /** Checkin fees; becomes one purchase. A month without fees has none. */
   fees: { description: string; net: number; vatType: VatType }[]
 }
 
@@ -80,7 +80,6 @@ const gross = (lines: OrderLine[]) => lines.reduce((sum, l) => sum + l.netPrice 
 export function buildPlan(report: CheckinReport, config: Config): Plan {
   const saleLines = toLines(report.revenue, config.sale.account)
   const purchaseLines = toLines(report.fees, config.purchase.account)
-  if (saleLines.length === 0) throw new Error(`No revenue lines found for ${report.month}`)
 
   return {
     month: report.month,

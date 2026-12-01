@@ -564,6 +564,30 @@ describe("book", () => {
     expect(result.balance).toEqual({ actual: HELD_AFTER, expected: HELD_AFTER })
   })
 
+  test("a month without sales books only the purchase and the payouts", async () => {
+    const fake = new FakeFiken()
+    const p = await prepared()
+    const noSales: Prepared = {
+      ...p,
+      plan: { ...p.plan, sale: { lines: [], gross: 0 }, expectedPayout: -PURCHASE_GROSS },
+    }
+    const state = await inspect(fake, noSales)
+    expect(bookable(noSales, state)).toEqual({ sale: false, purchase: true, transfers: true })
+    await run(fake, "create", noSales)
+    expect(fake.writes.map((w) => w.kind)).not.toContain("sale")
+    expect(fake.written("purchase")).toHaveLength(1)
+    const audit = await auditBooked(fake.client, config, noSales)
+    expect(audit.booked.sales).toEqual([])
+    // The fixture's balance still holds the sale, so only the booked lines are compared.
+    const lines = audit.checks.filter((c) => c.label.endsWith("i Fiken mot bilaget"))
+    expect(lines.map((c) => [c.label, c.ok])).toEqual([
+      ["Kjøp 4300, 25 % mva: netto i Fiken mot bilaget", true],
+      ["Kjøp 4300, 25 % mva: mva i Fiken mot bilaget", true],
+      ["Kjøp 4300, uten mva: netto i Fiken mot bilaget", true],
+      ["Salg − kjøp inkl. mva i Fiken mot bilaget", true],
+    ])
+  })
+
   test("create mode skips a payout already in Fiken", async () => {
     const fake = new FakeFiken()
     fake.addTransfer("2026-03-09", 2000000)

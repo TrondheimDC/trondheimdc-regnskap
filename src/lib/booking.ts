@@ -174,7 +174,7 @@ export type Existing =
 /** What is left to book: a part already in Fiken, or with nothing in it, is not. */
 export function bookable(prepared: Prepared, fiken: FikenState): Parts {
   return {
-    sale: !fiken.existing.sale,
+    sale: prepared.plan.sale.lines.length > 0 && !fiken.existing.sale,
     purchase: prepared.plan.purchase.lines.length > 0 && !fiken.existing.purchase,
     transfers: fiken.transfers.some((t) => !t.existing),
   }
@@ -315,7 +315,10 @@ export async function inspectFiken(
 
   // A part is in Fiken if it is booked or lies as a draft; either way it is not booked again.
   const booked = await findBooked(client, config, prepared)
-  const saleDraft = (await client.saleDrafts()).find((d) => d.invoiceNumber === reference)
+  const saleDraft =
+    plan.sale.lines.length > 0
+      ? (await client.saleDrafts()).find((d) => d.invoiceNumber === reference)
+      : undefined
   const purchaseDraft =
     plan.purchase.lines.length > 0
       ? (await client.purchaseDrafts()).find((d) => d.invoiceNumber === reference)
@@ -336,7 +339,7 @@ export async function inspectFiken(
 
   let customer: ContactInfo | undefined
   let supplier: ContactInfo | undefined
-  if (config.sale.customer) {
+  if (config.sale.customer && plan.sale.lines.length > 0) {
     const result = await resolveContact(client, config.sale.customer, "customer")
     if (typeof result === "string") blockers.push(result)
     else customer = result
@@ -556,7 +559,8 @@ export async function auditBooked(
   const sums = { sale: gross(found.sales), purchase: gross(found.purchases) }
   // Only a month with both its sale and purchase in Fiken can be off by rounding.
   const complete =
-    found.sales.length > 0 && (plan.purchase.lines.length === 0 || found.purchases.length > 0)
+    (plan.sale.lines.length === 0 || found.sales.length > 0) &&
+    (plan.purchase.lines.length === 0 || found.purchases.length > 0)
   const drift = complete ? roundingDrift(plan, sums, rounded) : undefined
   const bank = await findBankReconciliation(
     client,

@@ -89,6 +89,14 @@ test("follows the recipe with the gross Checkin charged", async () => {
   expect(plan.expectedPayout).toBe(5866957)
 })
 
+test("a month with fees but no sales has an empty sale", () => {
+  const movements = new Map([["4300", 10000]])
+  const plan = buildPlan(toReport("2026-11", movements, config), config)
+  expect(plan.sale).toEqual({ lines: [], gross: 0 })
+  expect(plan.purchase.gross).toBe(12500)
+  expect(plan.expectedPayout).toBe(-12500)
+})
+
 test("all report checks pass on a consistent report", async () => {
   const { report, plan } = await marchPlan()
   const checks = [

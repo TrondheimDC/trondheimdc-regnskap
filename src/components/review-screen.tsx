@@ -520,7 +520,9 @@ function Review({
 
       <div className="flex flex-col gap-3">
         <SectionLabel>Salg og kjøp</SectionLabel>
-        <SideCard side="sale" prepared={prepared} fiken={fiken} />
+        {prepared.plan.sale.lines.length > 0 || fiken.existing.sale ? (
+          <SideCard side="sale" prepared={prepared} fiken={fiken} />
+        ) : null}
         {prepared.plan.purchase.lines.length > 0 || fiken.existing.purchase ? (
           <SideCard side="purchase" prepared={prepared} fiken={fiken} />
         ) : null}
@@ -611,12 +613,16 @@ function PartsCard({
   const open = bookable(prepared, fiken)
   const newTransfers = fiken.transfers.filter((t) => !t.existing)
   const rows: { part: Part; label: string; amount?: number; note?: string }[] = [
-    {
-      part: "sale",
-      label: "Salg",
-      amount: prepared.plan.sale.gross,
-      note: fiken.existing.sale && existingText(fiken.existing.sale),
-    },
+    ...(prepared.plan.sale.lines.length > 0 || fiken.existing.sale
+      ? [
+          {
+            part: "sale" as const,
+            label: "Salg",
+            amount: prepared.plan.sale.gross,
+            note: fiken.existing.sale && existingText(fiken.existing.sale),
+          },
+        ]
+      : []),
     ...(prepared.plan.purchase.lines.length > 0 || fiken.existing.purchase
       ? [
           {
@@ -762,7 +768,9 @@ function AuditReview({
   const checks = [...prepared.checks, ...audit.checks]
   const failed = checks.filter((c) => !c.ok).length
   const sides = [
-    { side: "sale" as const, vouchers: audit.booked.sales },
+    ...(prepared.plan.sale.lines.length > 0 || audit.booked.sales.length > 0
+      ? [{ side: "sale" as const, vouchers: audit.booked.sales }]
+      : []),
     ...(prepared.plan.purchase.lines.length > 0 || audit.booked.purchases.length > 0
       ? [{ side: "purchase" as const, vouchers: audit.booked.purchases }]
       : []),
