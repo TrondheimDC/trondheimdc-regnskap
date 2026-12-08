@@ -315,13 +315,26 @@ export async function inspectFiken(
 
   // A part is in Fiken if it is booked or lies as a draft; either way it is not booked again.
   const booked = await findBooked(client, config, prepared)
+  // A sale draft on a customer has no invoice number (see book()), so it is also recognised by
+  // its date and total.
   const saleDraft =
     plan.sale.lines.length > 0
-      ? (await client.saleDrafts()).find((d) => d.invoiceNumber === reference)
+      ? (await client.saleDrafts()).find(
+          (d) =>
+            d.invoiceNumber === reference ||
+            (d.invoiceIssueDate === plan.date &&
+              d.lines.reduce((s, l) => s + l.gross, 0) === plan.sale.gross),
+        )
       : undefined
+  // A purchase draft on a supplier has no invoice number either; recognised by date and total.
   const purchaseDraft =
     plan.purchase.lines.length > 0
-      ? (await client.purchaseDrafts()).find((d) => d.invoiceNumber === reference)
+      ? (await client.purchaseDrafts()).find(
+          (d) =>
+            d.invoiceNumber === reference ||
+            (d.invoiceIssueDate === plan.date &&
+              d.lines.reduce((s, l) => s + l.gross, 0) === plan.purchase.gross),
+        )
       : undefined
   const existingOf = (
     vouchers: BookedVoucher[],
@@ -656,7 +669,7 @@ function toDraft(
   plan: Plan,
   lines: OrderLine[],
   gross: number,
-  invoiceNumber: string,
+  invoiceNumber: string | undefined,
   account: string,
   contactId?: number,
 ): DraftRequest {
@@ -664,7 +677,8 @@ function toDraft(
     invoiceNumber,
     contactId,
     invoiceIssueDate: plan.date,
-    cash: true,
+    // With a contact the draft becomes an external invoice on it, as when booked directly.
+    cash: contactId === undefined,
     paid: true,
     currency: "NOK",
     lines: lines.map((l) => ({
@@ -765,7 +779,8 @@ export async function book(
           plan,
           fikenLines(prepared, "sale"),
           plan.sale.gross,
-          reference,
+          // An external invoice on Checkin has no invoice number of its own.
+          fiken.customer ? undefined : reference,
           config.checkinAccount,
           fiken.customer?.contactId,
         ),
@@ -782,7 +797,8 @@ export async function book(
           plan,
           fikenLines(prepared, "purchase"),
           plan.purchase.gross,
-          reference,
+          // Checkin sent no invoice number of its own.
+          fiken.supplier ? undefined : reference,
           config.checkinAccount,
           fiken.supplier?.contactId,
         ),
@@ -803,9 +819,13 @@ export async function book(
 
   if (parts.sale) {
     const saleId = await client.createSale({
-      saleNumber: reference,
+      // On an external invoice Fiken shows the sale number as the invoice number, and Checkin sent
+      // none. The month is still recognised by its sale paid to the Checkin account.
+      saleNumber: fiken.customer ? undefined : reference,
       date: plan.date,
-      kind: "cash_sale",
+      // With a customer (Checkin AS) an external invoice on it, paid at once, as the accountant
+      // books it; without one a cash sale.
+      kind: fiken.customer ? "external_invoice" : "cash_sale",
       currency: "NOK",
       lines: fikenLines(prepared, "sale"),
       totalPaid: plan.sale.gross,
@@ -830,7 +850,10 @@ export async function book(
 
   if (parts.purchase) {
     const purchaseId = await client.createPurchase({
-      identifier: reference,
+      // On a supplier purchase Fiken shows the identifier as the supplier's invoice number, and
+      // Checkin sent none. The month is still recognised by its purchase paid from the Checkin
+      // account.
+      identifier: fiken.supplier ? undefined : reference,
       date: plan.date,
       // With a supplier it is a supplier purchase (in the supplier ledger), paid right away.
       kind: fiken.supplier ? "supplier" : "cash_purchase",

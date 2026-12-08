@@ -606,12 +606,21 @@ describe("book", () => {
       purchase: { ...config.purchase, supplier: { contactId: 77 } },
     })
     await run(fake, "create", undefined, cfg)
-    expect(fake.written("sale")[0]!.body).toMatchObject({ kind: "cash_sale", customerId: 77 })
+    // An external invoice on Checkin, paid at once to the Checkin account, as the accountant books it.
+    expect(fake.written("sale")[0]!.body).toMatchObject({
+      kind: "external_invoice",
+      customerId: 77,
+      paymentAccount: CHECKIN,
+      // Fiken would show a sale number as Checkin's invoice number, and there is none.
+      saleNumber: undefined,
+    })
     expect(fake.written("purchase")[0]!.body).toMatchObject({
       kind: "supplier",
       paid: true,
       supplierId: 77,
       paymentAccount: CHECKIN,
+      // No invoice number: Fiken would show it as Checkin's, and Checkin sent none.
+      identifier: undefined,
     })
   })
 

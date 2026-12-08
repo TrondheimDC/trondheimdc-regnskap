@@ -30,7 +30,8 @@ export interface OrderLine {
 }
 
 export interface SaleRequest {
-  saleNumber: string
+  /** Shown as the invoice number on an external invoice; leave it out when there is none. */
+  saleNumber?: string
   date: string
   kind: "cash_sale" | "external_invoice"
   lines: OrderLine[]

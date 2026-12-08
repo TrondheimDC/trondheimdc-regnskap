@@ -852,7 +852,7 @@ function SideCard({
       title={side === "sale" ? "Salg" : "Kjøp"}
       subtitle={[
         side === "sale"
-          ? `Kontantsalg · betalt til ${config.checkinAccount}`
+          ? `${contact ? "Ekstern faktura" : "Kontantsalg"} · betalt til ${config.checkinAccount}`
           : `${contact ? "Leverandørkjøp" : "Kontantkjøp"} · betalt fra ${config.checkinAccount}`,
         contact && `${contact.name}${contact.accountCode ? ` (${contact.accountCode})` : ""}`,
       ]

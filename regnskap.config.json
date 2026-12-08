@@ -5,6 +5,9 @@
   "bankAccount": "1920:10001",
   "sale": {
     "account": "3000",
+    "customer": {
+      "organizationNumber": "994035053"
+    },
     "lines": [
       {
         "description": "TDC 2026",

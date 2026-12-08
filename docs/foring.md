@@ -4,7 +4,7 @@ Slik føres en måned fra Checkin i Fiken. Oppsett og kjøring står i [README](
 
 Fører Checkin-regnskapsbilaget i Fiken. Per måned blir det:
 
-- ett *Annet salg* (billettinntekter),
+- ett *salg* (billettinntekter): ekstern faktura på Checkin AS, betalt til Checkin-kontoen samme dag,
 - ett *kjøp* (Checkin-gebyrer),
 - én *fri postering* per utbetaling fra Checkin til banken.
 
@@ -72,7 +72,7 @@ Gjennomgangen skriver ingenting. Etter den er det to valg:
 
 Bilaget velges fra innboksen på forsiden. Et bilag som ligger lokalt, åpnes under «Ad hoc».
 
-Salget og kjøpet får referansen `Checkin YYYY-MM`. Verktøyet nekter å føre samme måned to ganger.
+Med Checkin som kunde og leverandør får salget og kjøpet ikke noe fakturanummer: Fiken viser referansen som Checkins fakturanummer, og Checkin sender ingen faktura. Uten kontakt får de referansen `Checkin YYYY-MM`. Verktøyet nekter å føre samme måned to ganger: en måned er ført når det finnes et salg eller kjøp i måneden betalt til eller fra Checkin-kontoen, og et utkast kjennes igjen på dato og beløp.
 
 ### Føre deler av måneden
 
@@ -145,7 +145,7 @@ Hvis Checkin er satt som kunde på salget og leverandør på kjøpet, havner fø
 "purchase": { "account": "4300", "supplier": { "contactId": 1234567 },            "lines": [ … ] }
 ```
 
-- **Salg:** med kunde føres det fortsatt som *Annet salg*, betalt til Checkin-kontoen, men knyttet til kunden.
+- **Salg:** med kunde føres det som *ekstern faktura* på kunden, betalt til Checkin-kontoen samme dag, slik regnskapsfører har ført det. Uten kunde blir det et *kontantsalg*.
 - **Kjøp:** med leverandør blir det et leverandørkjøp (`kind: "supplier"`), betalt med en gang fra Checkin-kontoen.
 - **Finne riktig kontakt:** søk opp Checkin under *Kontakter* i Fiken. Kontakt-ID-en står i adressen til kontakten. Checkin AS har org.nr. 994 035 053. Noen gebyrer kommer fra CheckinPay AS (se side 3 i bilaget).
 - **Kontroll:** verktøyet sjekker at kontakten finnes og har riktig rolle, og stopper hvis ikke.
