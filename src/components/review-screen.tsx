@@ -2,43 +2,39 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
-  ArrowLeft,
   ArrowRight,
   ArrowRightLeft,
-  ChevronRight,
   CircleCheck,
   CircleX,
   Coins,
   ExternalLink,
-  FilePen,
-  FileText,
   Landmark,
   Link2,
-  ListChecks,
   OctagonX,
   ReceiptText,
-  RefreshCw,
-  TriangleAlert,
 } from "lucide-react"
-import { type ComponentProps, type ReactNode, useMemo, useState } from "react"
+import { type ReactNode, useMemo, useState } from "react"
 import { toast } from "sonner"
 import {
   BookConfirmDialog,
   type BookMode,
   type BookRun,
   type ConfirmItem,
-  StepRow,
 } from "@/components/book-confirm-dialog"
+import { MarkedAmount, MarkRow, useMarks, useMarksFor } from "@/components/marks"
+import { BookActions } from "@/components/review/book-actions"
+import { ChecksCard } from "@/components/review/checks-card"
+import { chosenParts, type PartOption, PartsCard } from "@/components/review/parts-card"
 import {
-  MarkedAmount,
-  MarkProvider,
-  MarkRow,
-  MarkScope,
-  useMarkArea,
-  useMarks,
-  useMarksFor,
-} from "@/components/marks"
-import { PagedPdfPreview } from "@/components/pdf-preview"
+  BookedCheckRow,
+  Card,
+  SectionLabel,
+  StatusBadge,
+  TotalsCard,
+} from "@/components/review/primitives"
+import { ReviewLayout } from "@/components/review/review-layout"
+import { ReviewShell } from "@/components/review/review-shell"
+import { rereadIntoCache, useBooking } from "@/components/review/use-booking"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -79,9 +75,9 @@ import {
   vatKey,
 } from "@/lib/marks"
 import { pdfPageCount, renderPdfPage } from "@/lib/pdf-render"
-import { formatMoney, formatNok } from "@/lib/plan"
+import { formatNok } from "@/lib/plan"
 import { cn } from "@/lib/utils"
-import { type Check, explainRounding, isRoundingCheck, type RoundingCorrection } from "@/lib/verify"
+import { explainRounding, isRoundingCheck, type RoundingCorrection } from "@/lib/verify"
 
 export type Selection = { kind: "inbox"; doc: ReportDocument } | { kind: "file"; file: File }
 
@@ -135,74 +131,10 @@ async function inspect(
   }
 }
 
-/** The parts to book: what is left in Fiken, minus what the user unticked. */
-function chosenParts(open: Parts, picked: Partial<Parts>): Parts {
-  return Object.fromEntries(PARTS.map((p) => [p, open[p] && (picked[p] ?? true)])) as Parts
-}
-
 /** What a bilag reads to: the PDF, and either the plan against Fiken or the booked month. */
 type Read = Awaited<ReturnType<typeof analyze>>
 type Analysis = Read & { fiken: FikenState }
 type AuditAnalysis = Awaited<ReturnType<typeof analyze>> & { audit: Audit }
-
-export function SectionLabel({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <p className="text-sm tracking-wide text-[var(--color-fg-brand)]">{children}</p>
-      {aside}
-    </div>
-  )
-}
-
-/**
- * A card on the review screen. With `marks` (a sale, purchase or payout), hovering the card
- * emphasises all its numbers on the PDF; a line inside narrows it to its own.
- */
-export function Card({
-  icon,
-  title,
-  subtitle,
-  aside,
-  marks = [],
-  className,
-  children,
-  ...props
-}: Omit<ComponentProps<"section">, "title"> & {
-  icon: ReactNode
-  title: ReactNode
-  subtitle?: ReactNode
-  aside?: ReactNode
-  marks?: Mark[]
-}) {
-  const { on, props: hover, scope } = useMarkArea(marks)
-  return (
-    <section
-      {...props}
-      {...hover}
-      className={cn(
-        "rounded-xl bg-[var(--color-bg-surface)] p-4 transition-colors duration-150 sm:p-5",
-        className,
-        on && "bg-[color-mix(in_srgb,var(--color-bg-surface)_88%,var(--color-white-1))]",
-      )}
-    >
-      <MarkScope marks={scope}>
-        <header className="flex items-start gap-3">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[var(--color-fg-brand)]/15 text-[var(--color-fg-brand)] [&_svg]:size-[1.125rem]">
-            {icon}
-          </span>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-xl leading-tight">{title}</h2>
-            {subtitle ? (
-              <p className="mt-0.5 text-sm text-[var(--color-fg-base)]/60">{subtitle}</p>
-            ) : null}
-          </div>
-          {aside}
-        </header>
-        {children}
-      </MarkScope>
-    </section>
-  )
-}
 
 export function ReviewScreen({
   client,
@@ -228,51 +160,30 @@ export function ReviewScreen({
   const queryClient = useQueryClient()
   const [override, setOverride] = useState(false)
   const [picked, setPicked] = useState<Partial<Parts>>({})
-  // What the user confirmed, kept as it was: the screen behind the dialog turns into the booked
-  // month while the dialog still shows the booking.
-  const [confirming, setConfirming] = useState<Confirming>()
-  const [progress, setProgress] = useState<string[]>([])
   const parts =
     analysis.data?.fiken &&
-    chosenParts(bookable(analysis.data.prepared, analysis.data.fiken), picked)
+    chosenParts(PARTS, bookable(analysis.data.prepared, analysis.data.fiken), picked)
 
   // After writing: Fiken as it is now goes into this bilag's cache, so the screen, and opening
-  // the bilag again, shows what was booked. Only Fiken is read again, not the PDF.
-  const reread = async (prepared: Prepared) => {
-    try {
-      const next = await inspect(client, prepared)
-      queryClient.setQueryData<Read>(analysisKey, (old) => {
-        if (!old) return old
-        const { audit: _audit, fiken: _fiken, ...rest } = old
-        return { ...rest, ...next }
-      })
-    } catch {
-      // Fiken didn't answer: read everything again when the bilag is next opened.
-      await queryClient.invalidateQueries({ queryKey: analysisKey, refetchType: "none" })
+  // the bilag again, shows what was booked. Only Fiken is read again, not the PDF. A failed
+  // re-read leaves the screen as it is and reads again next time. Also after a failure: what
+  // got written is in Fiken.
+  const readFiken = (prepared: Prepared) => async () => {
+    const next = await inspect(client, prepared)
+    return (old: Read) => {
+      const { audit: _audit, fiken: _fiken, ...rest } = old
+      return { ...rest, ...next }
     }
-    void queryClient.invalidateQueries({
-      queryKey: ["inbox", client.companySlug],
-      refetchType: "all",
-    })
   }
+  const inboxKey = ["inbox", client.companySlug] as const
 
-  const booking = useMutation({
-    mutationFn: async ({ mode, data, parts }: Confirming) => {
-      setProgress([])
-      try {
-        return await book(client, config, data.prepared, data.fiken, mode, parts, (step) =>
-          setProgress((p) => [...p, step]),
-        )
-      } finally {
-        // Also after a failure: what got written is in Fiken.
-        await reread(data.prepared)
-      }
-    },
+  const booking = useBooking<Confirming, BookResult, Read>({
+    analysisKey,
+    book: ({ mode, data, parts }, onStep) =>
+      book(client, config, data.prepared, data.fiken, mode, parts, onStep),
+    reread: ({ data }) => readFiken(data.prepared)(),
+    invalidateKeys: [inboxKey],
   })
-  const closeBooking = () => {
-    setConfirming(undefined)
-    booking.reset()
-  }
 
   // A booked month that is a few øre off: the one thing that can be booked from the audit.
   const rounding = useMutation({
@@ -283,88 +194,43 @@ export function ReviewScreen({
     },
     onSuccess: () => toast.success("Øreavrunding bokført i Fiken"),
     onError: () => toast.error("Øreavrundingen ble ikke ført"),
-    onSettled: () => analysis.data && reread(analysis.data.prepared),
+    onSettled: () => {
+      const prepared = analysis.data?.prepared
+      if (!prepared) return
+      return rereadIntoCache(queryClient, analysisKey, readFiken(prepared), [inboxKey])
+    },
   })
 
   const month =
     analysis.data?.prepared.month ?? (selection.kind === "inbox" ? selection.doc.month : undefined)
   const title = month ? formatMonth(month) : "Regnskapsbilag"
   const docName = selection.kind === "inbox" ? selection.doc.name : selection.file.name
-  // After fixing something in Fiken: read Fiken (and the bilag) again. The old numbers stay
-  // on screen until the new ones are in.
-  const refresh = () =>
-    analysis.refetch().then((r) => {
-      if (r.isSuccess) toast.success("Oppdatert fra Fiken")
-    })
 
   return (
-    <main className="attendee-reveal mx-auto flex min-h-dvh w-full max-w-7xl flex-col gap-6 p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6 lg:px-8">
-      <header className="shrink-0 pt-2">
-        <div className="flex min-h-9 items-center justify-between gap-3">
-          {/* -ml-3 lines the arrow up with the title below. */}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onBack}
-            disabled={booking.isPending}
-            className="-ml-3"
-          >
-            <ArrowLeft className="size-4" aria-hidden />
-            Tilbake
-          </Button>
-          {booking.isPending ? null : (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={refresh}
-              disabled={analysis.isFetching}
-              className="-mr-3 text-[var(--color-fg-base)]/70"
-            >
-              <RefreshCw
-                className={cn("size-4", analysis.isFetching && "animate-spin")}
-                aria-hidden
-              />
-              Oppdater
-            </Button>
-          )}
-        </div>
-        <h1 className="mt-2 text-4xl">{title}</h1>
-        {analysis.data?.audit ? (
+    <ReviewShell
+      title={title}
+      lead={
+        analysis.data?.audit ? (
           <p className="mt-1 text-[var(--color-fg-base)]/80">
             Måneden er ført. Her ser du om føringen stemmer med bilaget.
           </p>
-        ) : null}
-        <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[var(--color-fg-base)]/60">
-          <span>{companyName}</span>
-          <span aria-hidden>·</span>
-          <span className="break-all">{docName}</span>
-          {selection.kind === "inbox" && selection.doc.used ? (
-            <Badge variant="outline">Ført</Badge>
-          ) : null}
-          {selection.kind === "file" ? <Badge variant="outline">Lokal fil</Badge> : null}
-        </p>
-      </header>
-
-      {analysis.isPending ? (
-        <div
-          className="flex min-h-[60svh] flex-col items-center justify-center gap-3 rounded-xl bg-[var(--color-bg-surface)]/50 text-sm text-[var(--color-fg-base)]/70"
-          aria-busy="true"
-        >
-          <Spinner className="size-6" />
-          Leser bilaget og sjekker Fiken…
-        </div>
-      ) : null}
-
-      {analysis.isError ? (
-        <Alert variant="destructive">
-          <OctagonX aria-hidden />
-          <AlertTitle>
-            {analysis.data ? "Klarte ikke å oppdatere fra Fiken" : "Klarte ikke å lese bilaget"}
-          </AlertTitle>
-          <AlertDescription>{analysis.error.message}</AlertDescription>
-        </Alert>
-      ) : null}
-
+        ) : undefined
+      }
+      companyName={companyName}
+      docName={docName}
+      badge={
+        selection.kind === "file"
+          ? "Lokal fil"
+          : selection.kind === "inbox" && selection.doc.used
+            ? "Ført"
+            : undefined
+      }
+      onBack={onBack}
+      busy={booking.pending}
+      query={analysis}
+      loadingLabel="Leser bilaget og sjekker Fiken…"
+      readErrorTitle="Klarte ikke å lese bilaget"
+    >
       {analysis.data?.audit ? (
         <AuditReview
           data={{ ...analysis.data, audit: analysis.data.audit }}
@@ -386,41 +252,42 @@ export function ReviewScreen({
           onOverride={setOverride}
           onBook={(mode) =>
             analysis.data?.fiken &&
-            setConfirming({ mode, data: { ...analysis.data, fiken: analysis.data.fiken }, parts })
+            booking.start({
+              mode,
+              data: { ...analysis.data, fiken: analysis.data.fiken },
+              parts,
+            })
           }
-          disabled={booking.isPending}
+          disabled={booking.pending}
         />
       ) : null}
 
-      {confirming ? (
+      {booking.confirming ? (
         <ConfirmDialog
-          confirming={confirming}
+          confirming={booking.confirming}
           title={title}
           companyName={companyName}
-          run={
-            booking.isIdle
-              ? undefined
-              : {
-                  progress,
-                  pending: booking.isPending,
-                  error: booking.error,
-                  result: booking.data ? <BookedBalance result={booking.data} /> : null,
-                  footnote:
-                    confirming.mode === "draft" &&
-                    booking.data &&
-                    (config.sale.accrual || config.purchase.accrual) ? (
-                      <p className="text-sm text-[var(--color-fg-base)]/70">
-                        Utkast kan ikke periodiseres herfra. Periodiser linjene når du bokfører
-                        utkastene i Fiken.
-                      </p>
-                    ) : null,
-                }
-          }
-          onCancel={closeBooking}
-          onConfirm={() => booking.mutate(confirming)}
+          run={booking.run((result, confirming) => ({
+            result: (
+              <BookedCheckRow
+                label={`Saldo ${config.checkinAccount}`}
+                value={result.balance}
+                mismatch={(expected) => `forventet ${expected} – sjekk føringene i Fiken`}
+              />
+            ),
+            footnote:
+              confirming.mode === "draft" && (config.sale.accrual || config.purchase.accrual) ? (
+                <p className="text-sm text-[var(--color-fg-base)]/70">
+                  Utkast kan ikke periodiseres herfra. Periodiser linjene når du bokfører utkastene
+                  i Fiken.
+                </p>
+              ) : null,
+          }))}
+          onCancel={booking.close}
+          onConfirm={booking.confirm}
         />
       ) : null}
-    </main>
+    </ReviewShell>
   )
 }
 
@@ -515,7 +382,7 @@ function Review({
   const canBook = !blocked && anything && (failed === 0 || override) && !disabled
 
   return (
-    <ReviewLayout prepared={prepared} pdf={data}>
+    <CheckinLayout prepared={prepared} pdf={data}>
       <Totals prepared={prepared} blocked={blocked} failed={failed} />
 
       <div className="flex flex-col gap-3">
@@ -546,52 +413,29 @@ function Review({
         </div>
       ) : null}
 
-      <ChecksCard checks={checks} blockers={fiken.blockers} />
+      <ChecksCard
+        checks={checks}
+        blockers={fiken.blockers}
+        subtitle="Tallene i bilaget mot hverandre og mot Checkin-kontoen i Fiken"
+        detailsFooter={<CheckinControlFigures />}
+      />
 
       <MappingDetails prepared={prepared} />
 
       {!blocked ? (
         <div className="flex flex-col gap-3">
-          <PartsCard prepared={prepared} fiken={fiken} parts={parts} onPart={onPart} />
-          {failed > 0 ? (
-            <div className="flex items-start gap-3 rounded-xl bg-[var(--color-bg-surface)] px-4 py-3.5">
-              <Checkbox
-                id="override"
-                checked={override}
-                onCheckedChange={(v) => onOverride(v === true)}
-                className="mt-0.5"
-              />
-              <Label htmlFor="override" className="font-normal leading-snug">
-                Jeg har sett avvikene og vil føre likevel.
-              </Label>
-            </div>
-          ) : null}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Button
-              disabled={!canBook}
-              onClick={() => onBook("create")}
-              className="w-full sm:order-2"
-            >
-              <CircleCheck className="size-5" aria-hidden />
-              Bokfør
-            </Button>
-            <Button
-              variant="surface"
-              disabled={!canBook}
-              onClick={() => onBook("draft")}
-              className="w-full"
-            >
-              <FilePen className="size-5" aria-hidden />
-              Lag utkast
-            </Button>
-          </div>
-          <p className="text-xs text-[var(--color-fg-base)]/50">
-            «Lag utkast» legger det valgte i Fiken uten å bokføre, så du kan se over der først.
-            «Bokfør» fører det med en gang.
-          </p>
+          <PartsCard items={checkinPartOptions(prepared, fiken, parts)} onToggle={onPart} />
+          <BookActions
+            failed={failed}
+            override={override}
+            onOverride={onOverride}
+            canBook={canBook}
+            onBook={onBook}
+            note="«Lag utkast» legger det valgte i Fiken uten å bokføre, så du kan se over der først. «Bokfør» fører det med en gang."
+          />
         </div>
       ) : null}
-    </ReviewLayout>
+    </CheckinLayout>
   )
 }
 
@@ -599,27 +443,23 @@ const existingText = (e: Existing) =>
   e.status === "draft" ? "Ligger som utkast i Fiken" : "Allerede bokført i Fiken"
 
 /** Which parts of the month to book now. A part already in Fiken can't be picked. */
-function PartsCard({
-  prepared,
-  fiken,
-  parts,
-  onPart,
-}: {
-  prepared: Prepared
-  fiken: FikenState
-  parts: Parts
-  onPart: (part: Part, on: boolean) => void
-}) {
+function checkinPartOptions(
+  prepared: Prepared,
+  fiken: FikenState,
+  parts: Parts,
+): PartOption<Part>[] {
   const open = bookable(prepared, fiken)
   const newTransfers = fiken.transfers.filter((t) => !t.existing)
-  const rows: { part: Part; label: string; amount?: number; note?: string }[] = [
+  return [
     ...(prepared.plan.sale.lines.length > 0 || fiken.existing.sale
       ? [
           {
             part: "sale" as const,
             label: "Salg",
             amount: prepared.plan.sale.gross,
-            note: fiken.existing.sale && existingText(fiken.existing.sale),
+            note: fiken.existing.sale ? existingText(fiken.existing.sale) : undefined,
+            open: open.sale,
+            checked: parts.sale,
           },
         ]
       : []),
@@ -629,7 +469,9 @@ function PartsCard({
             part: "purchase" as const,
             label: "Kjøp",
             amount: prepared.plan.purchase.gross,
-            note: fiken.existing.purchase && existingText(fiken.existing.purchase),
+            note: fiken.existing.purchase ? existingText(fiken.existing.purchase) : undefined,
+            open: open.purchase,
+            checked: parts.purchase,
           },
         ]
       : []),
@@ -640,55 +482,18 @@ function PartsCard({
             label: newTransfers.length === 1 ? "Utbetaling" : `${newTransfers.length} utbetalinger`,
             amount: newTransfers.reduce((s, t) => s + t.amount, 0),
             note: open.transfers ? "Fri postering til bank" : "Allerede ført i Fiken",
+            open: open.transfers,
+            checked: parts.transfers,
           },
         ]
       : []),
   ]
-
-  return (
-    <Card
-      icon={<ListChecks />}
-      title="Dette føres"
-      subtitle="Fjern haken for det du vil føre senere."
-    >
-      <ul className="mt-4 flex flex-col gap-1">
-        {rows.map(({ part, label, amount, note }) => (
-          <li key={part}>
-            <Label
-              htmlFor={`part-${part}`}
-              className={cn(
-                "flex items-start gap-3 rounded-lg px-1 py-2 font-normal",
-                !open[part] && "opacity-60",
-              )}
-            >
-              <Checkbox
-                id={`part-${part}`}
-                checked={parts[part]}
-                disabled={!open[part]}
-                onCheckedChange={(v) => onPart(part, v === true)}
-                className="mt-0.5"
-              />
-              <span className="min-w-0 flex-1">
-                <span className="block font-semibold">{label}</span>
-                {note ? (
-                  <span className="block text-sm text-[var(--color-fg-base)]/60">{note}</span>
-                ) : null}
-              </span>
-              {amount !== undefined && open[part] ? (
-                <span className="tabular shrink-0">{formatNok(amount)}</span>
-              ) : null}
-            </Label>
-          </li>
-        ))}
-      </ul>
-    </Card>
-  )
 }
 
 /** The bilag with its marks beside the cards; the PDF goes first on mobile. */
-function ReviewLayout({
+function CheckinLayout({
   prepared,
-  pdf: { pdf, preview, pageCount },
+  pdf,
   children,
 }: {
   prepared: Prepared
@@ -696,52 +501,24 @@ function ReviewLayout({
   children: ReactNode
 }) {
   const marks = useMemo(() => buildMarks(prepared, config), [prepared])
-  const [pdfOpen, setPdfOpen] = useState(true)
-  const [page, setPage] = useState(preview?.page ?? 0)
-  // A number clicked in the cards turns to its page.
-  const revealPdf = useMemo(
-    () => (n: number) => {
-      setPdfOpen(true)
-      const mark = marks.find((m) => m.n === n)
-      if (mark) setPage(mark.box.page)
-    },
-    [marks],
-  )
-
   return (
-    <MarkProvider marks={marks} onReveal={revealPdf}>
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-start lg:gap-8">
-        <div className="flex min-w-0 flex-col gap-3 lg:order-2 lg:sticky lg:top-6 lg:max-h-[calc(100dvh-3rem)] lg:overflow-y-auto">
-          <SectionLabel>Bilaget</SectionLabel>
-          {preview ? (
-            <PagedPdfPreview
-              pdf={pdf}
-              first={preview}
-              count={pageCount}
-              page={page}
-              onPage={setPage}
-              marks={marks}
-              open={pdfOpen}
-              onOpenChange={setPdfOpen}
-            />
-          ) : (
-            <Alert>
-              <FileText aria-hidden />
-              <AlertTitle>Klarte ikke å vise bilaget</AlertTitle>
-              <AlertDescription>
-                Tallene er likevel lest. Åpne bilaget i Fiken for å sammenligne.
-              </AlertDescription>
-            </Alert>
-          )}
-          <p className="px-1 text-xs text-[var(--color-fg-base)]/50">
-            Hvert tall har samme nummer her og i bilaget. Hold over eller trykk på et nummer for å
-            se hvor det står.
-          </p>
-        </div>
-
-        <div className="flex min-w-0 flex-col gap-6 lg:order-1">{children}</div>
-      </div>
-    </MarkProvider>
+    <ReviewLayout
+      pdf={pdf}
+      marks={marks}
+      pdfTitle="Bilaget"
+      pdfFallback={{
+        title: "Klarte ikke å vise bilaget",
+        description: "Tallene er likevel lest. Åpne bilaget i Fiken for å sammenligne.",
+      }}
+      pdfHint={
+        <p className="px-1 text-xs text-[var(--color-fg-base)]/50">
+          Hvert tall har samme nummer her og i bilaget. Hold over eller trykk på et nummer for å se
+          hvor det står.
+        </p>
+      }
+    >
+      {children}
+    </ReviewLayout>
   )
 }
 
@@ -777,7 +554,7 @@ function AuditReview({
   ]
 
   return (
-    <ReviewLayout prepared={prepared} pdf={data}>
+    <CheckinLayout prepared={prepared} pdf={data}>
       <Totals prepared={prepared} blocked={false} failed={failed} />
 
       <div className="flex flex-col gap-3">
@@ -813,7 +590,12 @@ function AuditReview({
         </div>
       ) : null}
 
-      <ChecksCard checks={checks} blockers={[]} subtitle="Føringen i Fiken mot bilaget" />
+      <ChecksCard
+        checks={checks}
+        blockers={[]}
+        subtitle="Føringen i Fiken mot bilaget"
+        detailsFooter={<CheckinControlFigures />}
+      />
 
       {audit.rounding ? (
         <RoundingCard
@@ -831,7 +613,7 @@ function AuditReview({
           ? "Måneden er allerede ført. Øreavrundingen kan føres herfra, andre avvik retter du i Fiken."
           : "Måneden er allerede ført, så her kan du bare kontrollere. Avvik retter du i Fiken."}
       </p>
-    </ReviewLayout>
+    </CheckinLayout>
   )
 }
 
@@ -1018,37 +800,16 @@ function Totals({
   blocked: boolean
   failed: number
 }) {
-  const items = [
-    { label: "Salg", value: plan.sale.gross },
-    { label: "Kjøp", value: plan.purchase.gross },
-    { label: "Salg − kjøp", value: plan.expectedPayout },
-  ]
   return (
-    <section className="@container flex flex-col gap-3 rounded-xl bg-[var(--color-bg-surface)] p-4 sm:p-5">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-[var(--color-fg-base)]/60">Bilagsdato {formatDay(plan.date)}</p>
-        <StatusBadge blocked={blocked} failed={failed} />
-      </div>
-      <dl className="grid gap-x-4 gap-y-2 @xl:grid-cols-3">
-        {items.map((item) => (
-          <div
-            key={item.label}
-            className="flex items-baseline justify-between gap-3 @xl:flex-col @xl:items-start @xl:gap-0.5"
-          >
-            <dt className="text-sm text-[var(--color-fg-base)]/60">{item.label}</dt>
-            <dd className="tabular text-lg">{formatNok(item.value)}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
-  )
-}
-
-export function StatusBadge({ blocked, failed }: { blocked: boolean; failed: number }) {
-  return (
-    <Badge variant={failed === 0 && !blocked ? "default" : "destructive"}>
-      {blocked ? "Kan ikke føres" : failed === 0 ? "Alt stemmer" : `${failed} avvik`}
-    </Badge>
+    <TotalsCard
+      subtitle={`Bilagsdato ${formatDay(plan.date)}`}
+      status={<StatusBadge blocked={blocked} failed={failed} />}
+      items={[
+        { label: "Salg", value: formatNok(plan.sale.gross) },
+        { label: "Kjøp", value: formatNok(plan.purchase.gross) },
+        { label: "Salg − kjøp", value: formatNok(plan.expectedPayout) },
+      ]}
+    />
   )
 }
 
@@ -1246,147 +1007,25 @@ function AccountChip({ code, name }: { code: string; name: string }) {
   )
 }
 
-function ChecksCard({
-  checks,
-  blockers,
-  subtitle = "Tallene i bilaget mot hverandre og mot Checkin-kontoen i Fiken",
-}: {
-  checks: Check[]
-  blockers: string[]
-  subtitle?: string
-}) {
-  const failed = checks.filter((c) => !c.ok).length
-  // Deviations first, then passing checks with a note or pinned (the Checkin saldo); these stay
-  // in view. The rest fold away.
-  const shown = checks.filter((c) => !c.ok || c.note || c.pinned)
-  const notes = checks.filter((c) => c.ok && c.note).length
-  const figures = checkKeys(config)
-  const marks = useMarksFor(figures.map((f) => f.key))
+function CheckinControlFigures() {
+  const marks = useMarksFor(checkKeys(config).map((f) => f.key))
+  if (marks.length === 0) return null
   return (
-    <div className="flex flex-col gap-3">
-      <SectionLabel>Kontroller</SectionLabel>
-      {blockers.length > 0 ? (
-        <Alert variant="destructive">
-          <OctagonX aria-hidden />
-          <AlertTitle>Kan ikke føres</AlertTitle>
-          <AlertDescription>
-            <ul className="list-disc space-y-1 pl-4">
-              {blockers.map((b) => (
-                <li key={b}>{b}</li>
-              ))}
-            </ul>
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      <Card
-        icon={<ListChecks />}
-        title={
-          <>
-            {failed === 0 ? "Alt stemmer" : `${failed} av ${checks.length} avviker`}
-            {notes > 0 ? (
-              <Badge className="ml-2 bg-[var(--color-fg-warning)]/15 align-middle text-[var(--color-fg-warning)]">
-                {notes} {notes === 1 ? "merknad" : "merknader"}
-              </Badge>
-            ) : null}
-          </>
-        }
-        subtitle={subtitle}
-      >
-        {shown.length > 0 ? (
-          <ul className="mt-4 flex flex-col gap-3">
-            {[...shown]
-              .sort((a, b) => Number(a.ok) - Number(b.ok))
-              .map((c) => (
-                <CheckRow key={c.label} check={c} />
-              ))}
-          </ul>
-        ) : null}
-
-        {/* Passing checks are detail: folded away so the deviations (or "Alt stemmer") stand out. */}
-        {shown.length < checks.length ? (
-          <details className="group mt-4 border-t border-white/10 pt-3">
-            <summary className="flex cursor-pointer list-none items-center gap-2 text-sm text-[var(--color-fg-base)]/70 hover:text-[var(--color-fg-base)] [&::-webkit-details-marker]:hidden">
-              <ChevronRight
-                className="size-4 shrink-0 transition-transform group-open:rotate-90"
-                aria-hidden
-              />
-              {shown.length === 0
-                ? `Vis de ${checks.length} kontrollene`
-                : `Vis de ${checks.length - shown.length} som stemmer`}
-            </summary>
-            <ul className="mt-3 flex flex-col gap-3">
-              {checks
-                .filter((c) => !shown.includes(c))
-                .map((c) => (
-                  <CheckRow key={c.label} check={c} />
-                ))}
-            </ul>
-
-            {marks.length > 0 ? (
-              <div className="mt-4 border-t border-white/10 pt-3">
-                <p className="mb-1 text-xs tracking-[0.15em] text-[var(--color-fg-base)]/50 uppercase">
-                  Kontrolltall i bilaget
-                </p>
-                <ul className="flex flex-col text-sm">
-                  {marks.map((m) => (
-                    <MarkRow key={m.n} marks={[m]} className="py-1">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-[var(--color-fg-base)]/70">Checkin {m.label}</span>
-                        <MarkedAmount marks={[m]}>{formatNok(m.amount)}</MarkedAmount>
-                      </div>
-                    </MarkRow>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </details>
-        ) : null}
-      </Card>
+    <div className="mt-4 border-t border-white/10 pt-3">
+      <p className="mb-1 text-xs tracking-[0.15em] text-[var(--color-fg-base)]/50 uppercase">
+        Kontrolltall i bilaget
+      </p>
+      <ul className="flex flex-col text-sm">
+        {marks.map((m) => (
+          <MarkRow key={m.n} marks={[m]} className="py-1">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[var(--color-fg-base)]/70">Checkin {m.label}</span>
+              <MarkedAmount marks={[m]}>{formatNok(m.amount)}</MarkedAmount>
+            </div>
+          </MarkRow>
+        ))}
+      </ul>
     </div>
-  )
-}
-
-export function CheckRow({ check }: { check: Check }) {
-  return (
-    <li className="flex gap-3">
-      {check.ok && check.note ? (
-        <TriangleAlert
-          className="mt-0.5 size-5 shrink-0 text-[var(--color-fg-warning)]"
-          aria-label="Merknad"
-        />
-      ) : check.ok ? (
-        <CircleCheck
-          className="mt-0.5 size-5 shrink-0 text-[var(--color-fg-brand)]"
-          aria-label="OK"
-        />
-      ) : (
-        <CircleX
-          className="mt-0.5 size-5 shrink-0 text-[var(--color-bg-danger)]"
-          aria-label="Avvik"
-        />
-      )}
-      <span className="min-w-0 text-sm">
-        <span className="block leading-snug">{check.label}</span>
-        <span className="mt-0.5 block text-[var(--color-fg-base)]/60 tabular-nums">
-          {check.detail ?? (
-            <>
-              {check.source ?? "beregnet"} {formatMoney(check.expected, check.currency)} ·{" "}
-              {check.reference ?? "Checkin"} {formatMoney(check.actual, check.currency)}
-              {!check.ok
-                ? ` · avvik ${formatMoney(check.expected - check.actual, check.currency)}`
-                : ""}
-            </>
-          )}
-        </span>
-        {!check.ok && check.hint ? (
-          <span className="mt-1 block text-[var(--color-bg-danger)]">{check.hint}</span>
-        ) : null}
-        {check.ok && check.note ? (
-          <span className="mt-1 block text-[var(--color-fg-warning)]">{check.note}</span>
-        ) : null}
-      </span>
-    </li>
   )
 }
 
@@ -1424,18 +1063,5 @@ function MappingDetails({ prepared }: { prepared: Prepared }) {
         })}
       </ul>
     </details>
-  )
-}
-
-/** After booking: the Checkin account's balance in Fiken against what it should be. */
-function BookedBalance({ result }: { result: BookResult }) {
-  if (!result.balance) return null
-  const { actual, expected } = result.balance
-  const ok = actual === expected
-  return (
-    <StepRow ok={ok}>
-      Saldo {config.checkinAccount}: <span className="tabular">{formatNok(actual)}</span>
-      {ok ? "" : ` (forventet ${formatNok(expected)} – sjekk føringene i Fiken)`}
-    </StepRow>
   )
 }

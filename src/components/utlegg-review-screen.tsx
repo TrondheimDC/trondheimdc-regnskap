@@ -1,14 +1,9 @@
 "use client"
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import {
-  ArrowLeft,
-  CircleCheck,
-  FilePen,
   FileText,
-  OctagonX,
   ReceiptText,
-  RefreshCw,
   Shapes,
   ShieldAlert,
   ShieldCheck,
@@ -18,20 +13,27 @@ import {
   UserRound,
 } from "lucide-react"
 import { Fragment, useMemo, useState } from "react"
-import { toast } from "sonner"
 import { AccountPicker } from "@/components/account-picker"
 import { BookConfirmDialog, type BookMode, type BookRun } from "@/components/book-confirm-dialog"
 import { ChoicePicker } from "@/components/choice-picker"
-import { BookedTotal, ChecksCard } from "@/components/hotel-review-screen"
-import { MarkedAmount, MarkProvider, MarkRow, useMarksFor } from "@/components/marks"
-import { PagedPdfPreview } from "@/components/pdf-preview"
-import { Card, SectionLabel, StatusBadge } from "@/components/review-screen"
+import { MarkedAmount, MarkRow, useMarksFor } from "@/components/marks"
+import { BookActions } from "@/components/review/book-actions"
+import { ChecksCard } from "@/components/review/checks-card"
+import {
+  BookedTotal,
+  Card,
+  SectionLabel,
+  StatusBadge,
+  TotalsCard,
+} from "@/components/review/primitives"
+import { ReviewLayout, useShowPdfPage } from "@/components/review/review-layout"
+import { ReviewShell } from "@/components/review/review-shell"
+import { useBooking } from "@/components/review/use-booking"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
-import { Spinner } from "@/components/ui/spinner"
 import { config, REPORT_PUBLIC_KEY } from "@/lib/app-config"
 import type { UtleggConfig, VatRate } from "@/lib/config"
 import type { Fiken, InboxDocument } from "@/lib/fiken"
@@ -49,6 +51,7 @@ import {
   inspectUtlegg,
   prepareUtlegg,
   readUtleggSource,
+  type UtleggBookResult,
   type UtleggFikenState,
   type UtleggPrepared,
   type UtleggSource,
@@ -109,7 +112,6 @@ export function UtleggReviewScreen({
   onBack: () => void
 }) {
   const utlegg = utleggRecipe()
-  const queryClient = useQueryClient()
   const key =
     selection.kind === "utlegg"
       ? `doc-${selection.doc.documentId}`
@@ -122,9 +124,6 @@ export function UtleggReviewScreen({
 
   const [choices, setChoices] = useState<Choices>(NO_CHOICES)
   const [override, setOverride] = useState(false)
-  // What the user confirmed, kept as it was while the screen behind the dialog updates.
-  const [confirming, setConfirming] = useState<Confirming>()
-  const [progress, setProgress] = useState<string[]>([])
 
   const source = analysis.data?.source
   const prepared = useMemo(
@@ -133,105 +132,34 @@ export function UtleggReviewScreen({
   )
 
   // After writing: Fiken as it is now goes into this report's cache, so the screen, and opening
-  // the report again, shows the purchase. Only Fiken is read again, not the PDF.
-  const reread = async ({ source, plan }: UtleggPrepared) => {
-    try {
-      const fiken = await inspectUtlegg(client, source, plan, { attach: true })
-      queryClient.setQueryData<Analysis>(analysisKey, (old) => old && { ...old, fiken })
-    } catch {
-      await queryClient.invalidateQueries({ queryKey: analysisKey, refetchType: "none" })
-    }
-    void queryClient.invalidateQueries({
-      queryKey: ["utlegg-docs", client.companySlug],
-      refetchType: "all",
-    })
-  }
-
-  const booking = useMutation({
-    mutationFn: async ({ mode, prepared, fiken }: Confirming) => {
-      setProgress([])
-      try {
-        return await bookUtlegg(client, prepared, fiken, mode, (step) =>
-          setProgress((p) => [...p, step]),
-        )
-      } finally {
-        // Also after a failure: what got written is in Fiken.
-        await reread(prepared)
-      }
+  // the report again, shows the purchase. Only Fiken is read again, not the PDF. Also after a
+  // failure: what got written is in Fiken.
+  const booking = useBooking<Confirming, UtleggBookResult, Analysis>({
+    analysisKey,
+    book: ({ mode, prepared, fiken }, onStep) => bookUtlegg(client, prepared, fiken, mode, onStep),
+    reread: async ({ prepared }) => {
+      const fiken = await inspectUtlegg(client, prepared.source, prepared.plan, { attach: true })
+      return (old) => ({ ...old, fiken })
     },
+    invalidateKeys: [["utlegg-docs", client.companySlug]],
   })
-  const closeBooking = () => {
-    setConfirming(undefined)
-    booking.reset()
-  }
 
   const report = source?.report
   const title = report?.name ? `Utlegg fra ${report.name}` : "Utlegg"
   const docName = selection.kind === "utlegg" ? selection.doc.name : selection.file.name
-  const refresh = () =>
-    analysis.refetch().then((r) => {
-      if (r.isSuccess) toast.success("Oppdatert fra Fiken")
-    })
 
   return (
-    <main className="attendee-reveal mx-auto flex min-h-dvh w-full max-w-7xl flex-col gap-6 p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6 lg:px-8">
-      <header className="shrink-0 pt-2">
-        <div className="flex min-h-9 items-center justify-between gap-3">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onBack}
-            disabled={booking.isPending}
-            className="-ml-3"
-          >
-            <ArrowLeft className="size-4" aria-hidden />
-            Tilbake
-          </Button>
-          {booking.isPending ? null : (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={refresh}
-              disabled={analysis.isFetching}
-              className="-mr-3 text-[var(--color-fg-base)]/70"
-            >
-              <RefreshCw
-                className={cn("size-4", analysis.isFetching && "animate-spin")}
-                aria-hidden
-              />
-              Oppdater
-            </Button>
-          )}
-        </div>
-        <h1 className="mt-2 text-4xl">{title}</h1>
-        <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[var(--color-fg-base)]/60">
-          <span>{companyName}</span>
-          <span aria-hidden>·</span>
-          <span className="break-all">{docName}</span>
-          {selection.kind === "file" ? <Badge variant="outline">Lokal fil</Badge> : null}
-        </p>
-      </header>
-
-      {analysis.isPending ? (
-        <div
-          className="flex min-h-[60svh] flex-col items-center justify-center gap-3 rounded-xl bg-[var(--color-bg-surface)]/50 text-sm text-[var(--color-fg-base)]/70"
-          aria-busy="true"
-        >
-          <Spinner className="size-6" />
-          Leser utleggsrapporten og sjekker Fiken…
-        </div>
-      ) : null}
-
-      {analysis.isError ? (
-        <Alert variant="destructive">
-          <OctagonX aria-hidden />
-          <AlertTitle>
-            {analysis.data ? "Klarte ikke å oppdatere fra Fiken" : "Klarte ikke å lese rapporten"}
-          </AlertTitle>
-          <AlertDescription>{analysis.error.message}</AlertDescription>
-        </Alert>
-      ) : null}
-
+    <ReviewShell
+      title={title}
+      companyName={companyName}
+      docName={docName}
+      badge={selection.kind === "file" ? "Lokal fil" : undefined}
+      onBack={onBack}
+      busy={booking.pending}
+      query={analysis}
+      loadingLabel="Leser utleggsrapporten og sjekker Fiken…"
+      readErrorTitle="Klarte ikke å lese rapporten"
+    >
       {analysis.data && prepared ? (
         <UtleggReview
           utlegg={utlegg}
@@ -242,31 +170,22 @@ export function UtleggReviewScreen({
           override={override}
           onOverride={setOverride}
           onBook={(mode) =>
-            analysis.data && setConfirming({ mode, prepared, fiken: analysis.data.fiken })
+            analysis.data && booking.start({ mode, prepared, fiken: analysis.data.fiken })
           }
-          disabled={booking.isPending}
+          disabled={booking.pending}
         />
       ) : null}
 
-      {confirming ? (
+      {booking.confirming ? (
         <ConfirmDialog
-          confirming={confirming}
+          confirming={booking.confirming}
           companyName={companyName}
-          run={
-            booking.isIdle
-              ? undefined
-              : {
-                  progress,
-                  pending: booking.isPending,
-                  error: booking.error,
-                  result: booking.data ? <BookedTotal result={booking.data} /> : null,
-                }
-          }
-          onCancel={closeBooking}
-          onConfirm={() => booking.mutate(confirming)}
+          run={booking.run((result) => ({ result: <BookedTotal result={result} /> }))}
+          onCancel={booking.close}
+          onConfirm={booking.confirm}
         />
       ) : null}
-    </main>
+    </ReviewShell>
   )
 }
 
@@ -355,20 +274,7 @@ function UtleggReview({
   const blocked = blockers.length > 0
   const canBook = !blocked && (failed === 0 || override) && !disabled
   const marks = useMemo(() => buildUtleggMarks(source.report), [source.report])
-  const [pdfOpen, setPdfOpen] = useState(true)
-  const [page, setPage] = useState(0)
-  const showPage = (p: number) => {
-    setPdfOpen(true)
-    setPage(p)
-  }
-  const revealPdf = useMemo(
-    () => (n: number) => {
-      setPdfOpen(true)
-      const mark = marks.find((m) => m.n === n)
-      if (mark) setPage(mark.box.page)
-    },
-    [marks],
-  )
+  const { report } = source
   const changed =
     Object.keys(choices.moves).length +
     Object.keys(choices.rates).length +
@@ -376,222 +282,138 @@ function UtleggReview({
     Object.keys(choices.texts).length
 
   return (
-    <MarkProvider marks={marks} onReveal={revealPdf}>
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-start lg:gap-8">
-        <div className="flex min-w-0 flex-col gap-3 lg:order-2 lg:sticky lg:top-6 lg:max-h-[calc(100dvh-3rem)] lg:overflow-y-auto">
-          <SectionLabel>Utleggsrapporten</SectionLabel>
-          {preview ? (
-            <PagedPdfPreview
-              pdf={pdf}
-              first={preview}
-              count={pageCount}
-              page={page}
-              onPage={setPage}
-              marks={marks}
-              open={pdfOpen}
-              onOpenChange={setPdfOpen}
-              title="Utleggsrapporten"
-            />
-          ) : (
-            <Alert>
-              <FileText aria-hidden />
-              <AlertTitle>Klarte ikke å vise rapporten</AlertTitle>
-              <AlertDescription>
-                Tallene er likevel lest. Åpne rapporten i Fiken for å sammenligne.
-              </AlertDescription>
-            </Alert>
-          )}
-        </div>
+    <ReviewLayout
+      pdf={{ pdf, preview, pageCount }}
+      marks={marks}
+      pdfTitle="Utleggsrapporten"
+      pdfFallback={{
+        title: "Klarte ikke å vise rapporten",
+        description: "Tallene er likevel lest. Åpne rapporten i Fiken for å sammenligne.",
+      }}
+    >
+      <TotalsCard
+        subtitle={`${report.rows.length} kvitteringer${
+          report.generated ? ` · sendt ${formatDay(report.generated)}` : ""
+        }${report.reportId ? ` · ${report.reportId}` : ""}`}
+        status={<StatusBadge blocked={blocked} failed={failed} />}
+        items={[
+          {
+            label: report.generated ? "Dato (rapporten)" : "Dato (siste kvittering)",
+            value: plan.date ? formatDay(plan.date) : "–",
+          },
+          {
+            label: "Total",
+            value: report.total !== undefined ? formatMoney(report.total, plan.currency) : "–",
+          },
+        ]}
+      />
 
-        <div className="flex min-w-0 flex-col gap-6 lg:order-1">
-          <Totals prepared={prepared} blocked={blocked} failed={failed} />
-
-          <div className="flex flex-col gap-3">
-            <SectionLabel>Personen</SectionLabel>
-            <PersonCard prepared={prepared} fiken={fiken} />
-          </div>
-
-          <div className="flex flex-col gap-3">
-            <SectionLabel
-              aside={
-                changed > 0 ? (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    onClick={() =>
-                      onChoices({ ...choices, moves: {}, rates: {}, split: {}, texts: {} })
-                    }
-                    className="text-[var(--color-fg-base)]/70"
-                  >
-                    <Undo2 className="size-3.5" aria-hidden />
-                    Tilbakestill {changed} {changed === 1 ? "endring" : "endringer"}
-                  </Button>
-                ) : null
-              }
-            >
-              Kvitteringene
-            </SectionLabel>
-            <p className="-mt-1 text-xs text-[var(--color-fg-base)]/50">
-              {source.report.format === 2
-                ? "Kategorien er den personen valgte i skjemaet."
-                : "Oppskriften foreslår kategori ut fra beskrivelsen."}{" "}
-              Flytt en kvittering hvis den hører hjemme et annet sted. Kvitteringene i samme
-              kategori blir én linje i Fiken, med mindre du gir en egen linje.{" "}
-              {plan.placements.some((p) => p.needsRate)
-                ? "Mva-satsen leses fra kvitteringen når den har tekst, ellers settes den etter kategori."
-                : "Utlegg føres uten mva-fradrag: hele beløpet går på kontoen."}
-            </p>
-            <ul className="flex flex-col gap-3">
-              {plan.placements.map((p) => (
-                <ReceiptRow
-                  key={p.row.n}
-                  utlegg={utlegg}
-                  placement={p}
-                  plan={plan}
-                  onCategory={(c) =>
-                    onChoices({ ...choices, moves: { ...choices.moves, [`#${p.row.n}`]: c } })
-                  }
-                  onRate={(r) =>
-                    onChoices({ ...choices, rates: { ...choices.rates, [`#${p.row.n}`]: r } })
-                  }
-                  split={choices.split[`#${p.row.n}`] === true}
-                  onSplit={(v) =>
-                    onChoices({ ...choices, split: { ...choices.split, [`#${p.row.n}`]: v } })
-                  }
-                  onShow={
-                    p.row.pages[0] !== undefined ? () => showPage(p.row.pages[0]!) : undefined
-                  }
-                />
-              ))}
-            </ul>
-          </div>
-
-          <div className="flex flex-col gap-3">
-            <SectionLabel>Kontoer</SectionLabel>
-            <AccountsCard
-              utlegg={utlegg}
-              plan={plan}
-              fiken={fiken}
-              accounts={choices.accounts}
-              onAccount={(category, account) =>
-                onChoices({ ...choices, accounts: { ...choices.accounts, [category]: account } })
-              }
-            />
-          </div>
-
-          <div className="flex flex-col gap-3">
-            <SectionLabel>Kjøpet</SectionLabel>
-            <PurchaseCard
-              plan={plan}
-              texts={choices.texts}
-              onText={(key, text) => {
-                const { [key]: _, ...texts } = choices.texts
-                onChoices({
-                  ...choices,
-                  texts: text === undefined ? texts : { ...texts, [key]: text },
-                })
-              }}
-            />
-          </div>
-
-          <ChecksCard
-            checks={checks}
-            blockers={blockers}
-            subtitle={
-              plan.placements.some((p) => p.needsRate)
-                ? "Kvitteringene mot totalen, mva-satsene og datoene"
-                : "Kvitteringene mot totalen og datoene"
-            }
-          />
-
-          {!blocked ? (
-            <div className="flex flex-col gap-3">
-              {failed > 0 ? (
-                <div className="flex items-start gap-3 rounded-xl bg-[var(--color-bg-surface)] px-4 py-3.5">
-                  <Checkbox
-                    id="override"
-                    checked={override}
-                    onCheckedChange={(v) => onOverride(v === true)}
-                    className="mt-0.5"
-                  />
-                  <Label htmlFor="override" className="font-normal leading-snug">
-                    Jeg har sett avvikene og vil føre likevel.
-                  </Label>
-                </div>
-              ) : null}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Button
-                  disabled={!canBook}
-                  onClick={() => onBook("create")}
-                  className="w-full sm:order-2"
-                >
-                  <CircleCheck className="size-5" aria-hidden />
-                  Bokfør
-                </Button>
-                <Button
-                  variant="surface"
-                  disabled={!canBook}
-                  onClick={() => onBook("draft")}
-                  className="w-full"
-                >
-                  <FilePen className="size-5" aria-hidden />
-                  Lag utkast
-                </Button>
-              </div>
-              <p className="text-xs text-[var(--color-fg-base)]/50">
-                «Lag utkast» legger kjøpet i Fiken uten å bokføre. «Bokfør» fører det som ubetalt
-                gjeld til personen, klart for utbetaling fra Fiken.
-              </p>
-            </div>
-          ) : null}
-        </div>
+      <div className="flex flex-col gap-3">
+        <SectionLabel>Personen</SectionLabel>
+        <PersonCard prepared={prepared} fiken={fiken} />
       </div>
-    </MarkProvider>
-  )
-}
 
-function Totals({
-  prepared: { plan, source },
-  blocked,
-  failed,
-}: {
-  prepared: UtleggPrepared
-  blocked: boolean
-  failed: number
-}) {
-  const { report } = source
-  const items = [
-    {
-      label: report.generated ? "Dato (rapporten)" : "Dato (siste kvittering)",
-      value: plan.date ? formatDay(plan.date) : "–",
-    },
-    {
-      label: "Total",
-      value: report.total !== undefined ? formatMoney(report.total, plan.currency) : "–",
-    },
-  ]
-  return (
-    <section className="@container flex flex-col gap-3 rounded-xl bg-[var(--color-bg-surface)] p-4 sm:p-5">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-[var(--color-fg-base)]/60">
-          {report.rows.length} kvitteringer
-          {report.generated ? ` · sendt ${formatDay(report.generated)}` : ""}
-          {report.reportId ? ` · ${report.reportId}` : ""}
+      <div className="flex flex-col gap-3">
+        <SectionLabel
+          aside={
+            changed > 0 ? (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() =>
+                  onChoices({ ...choices, moves: {}, rates: {}, split: {}, texts: {} })
+                }
+                className="text-[var(--color-fg-base)]/70"
+              >
+                <Undo2 className="size-3.5" aria-hidden />
+                Tilbakestill {changed} {changed === 1 ? "endring" : "endringer"}
+              </Button>
+            ) : null
+          }
+        >
+          Kvitteringene
+        </SectionLabel>
+        <p className="-mt-1 text-xs text-[var(--color-fg-base)]/50">
+          {source.report.format === 2
+            ? "Kategorien er den personen valgte i skjemaet."
+            : "Oppskriften foreslår kategori ut fra beskrivelsen."}{" "}
+          Flytt en kvittering hvis den hører hjemme et annet sted. Kvitteringene i samme kategori
+          blir én linje i Fiken, med mindre du gir en egen linje.{" "}
+          {plan.placements.some((p) => p.needsRate)
+            ? "Mva-satsen leses fra kvitteringen når den har tekst, ellers settes den etter kategori."
+            : "Utlegg føres uten mva-fradrag: hele beløpet går på kontoen."}
         </p>
-        <StatusBadge blocked={blocked} failed={failed} />
+        <ul className="flex flex-col gap-3">
+          {plan.placements.map((p) => (
+            <ReceiptRow
+              key={p.row.n}
+              utlegg={utlegg}
+              placement={p}
+              plan={plan}
+              onCategory={(c) =>
+                onChoices({ ...choices, moves: { ...choices.moves, [`#${p.row.n}`]: c } })
+              }
+              onRate={(r) =>
+                onChoices({ ...choices, rates: { ...choices.rates, [`#${p.row.n}`]: r } })
+              }
+              split={choices.split[`#${p.row.n}`] === true}
+              onSplit={(v) =>
+                onChoices({ ...choices, split: { ...choices.split, [`#${p.row.n}`]: v } })
+              }
+            />
+          ))}
+        </ul>
       </div>
-      <dl className="grid gap-x-4 gap-y-2 @xl:grid-cols-2">
-        {items.map((item) => (
-          <div
-            key={item.label}
-            className="flex items-baseline justify-between gap-3 @xl:flex-col @xl:items-start @xl:gap-0.5"
-          >
-            <dt className="text-sm text-[var(--color-fg-base)]/60">{item.label}</dt>
-            <dd className="tabular text-lg">{item.value}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
+
+      <div className="flex flex-col gap-3">
+        <SectionLabel>Kontoer</SectionLabel>
+        <AccountsCard
+          utlegg={utlegg}
+          plan={plan}
+          fiken={fiken}
+          accounts={choices.accounts}
+          onAccount={(category, account) =>
+            onChoices({ ...choices, accounts: { ...choices.accounts, [category]: account } })
+          }
+        />
+      </div>
+
+      <div className="flex flex-col gap-3">
+        <SectionLabel>Kjøpet</SectionLabel>
+        <PurchaseCard
+          plan={plan}
+          texts={choices.texts}
+          onText={(key, text) => {
+            const { [key]: _, ...texts } = choices.texts
+            onChoices({
+              ...choices,
+              texts: text === undefined ? texts : { ...texts, [key]: text },
+            })
+          }}
+        />
+      </div>
+
+      <ChecksCard
+        checks={checks}
+        blockers={blockers}
+        subtitle={
+          plan.placements.some((p) => p.needsRate)
+            ? "Kvitteringene mot totalen, mva-satsene og datoene"
+            : "Kvitteringene mot totalen og datoene"
+        }
+      />
+
+      {!blocked ? (
+        <BookActions
+          failed={failed}
+          override={override}
+          onOverride={onOverride}
+          canBook={canBook}
+          onBook={onBook}
+          note="«Lag utkast» legger kjøpet i Fiken uten å bokføre. «Bokfør» fører det som ubetalt gjeld til personen, klart for utbetaling fra Fiken."
+        />
+      ) : null}
+    </ReviewLayout>
   )
 }
 
@@ -746,7 +568,6 @@ function ReceiptRow({
   onRate,
   split,
   onSplit,
-  onShow,
 }: {
   utlegg: UtleggConfig
   placement: UtleggPlacement
@@ -756,8 +577,9 @@ function ReceiptRow({
   /** The receipt has a line of its own on the purchase instead of sharing its category's. */
   split: boolean
   onSplit: (split: boolean) => void
-  onShow?: () => void
 }) {
+  const showPage = useShowPdfPage()
+  const receiptPage = p.row.pages[0]
   const marks = useMarksFor([`row:${p.row.n}`])
   const line = plan.lines.find((l) => l.n === p.row.n)
   const unplaced = !line
@@ -814,8 +636,8 @@ function ReceiptRow({
           ) : (
             <span className="px-1 text-sm text-[var(--color-fg-base)]/60">Uten mva-fradrag</span>
           )}
-          {onShow ? (
-            <Button variant="ghost" size="xs" onClick={onShow}>
+          {receiptPage !== undefined ? (
+            <Button variant="ghost" size="xs" onClick={() => showPage(receiptPage)}>
               <FileText className="size-3.5" aria-hidden />
               Vis kvittering
             </Button>

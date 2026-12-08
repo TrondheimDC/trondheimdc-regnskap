@@ -1,39 +1,25 @@
 "use client"
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import {
-  ArrowLeft,
-  ChevronRight,
-  CircleCheck,
-  FilePen,
-  FileText,
-  ListChecks,
-  OctagonX,
-  ReceiptText,
-  RefreshCw,
-  Shapes,
-  TriangleAlert,
-  Undo2,
-} from "lucide-react"
+import { useQuery } from "@tanstack/react-query"
+import { ChevronRight, FileText, ReceiptText, Shapes, TriangleAlert, Undo2 } from "lucide-react"
 import { useMemo, useState } from "react"
-import { toast } from "sonner"
 import { AccountPicker } from "@/components/account-picker"
-import {
-  BookConfirmDialog,
-  type BookMode,
-  type BookRun,
-  StepRow,
-} from "@/components/book-confirm-dialog"
+import { BookConfirmDialog, type BookMode, type BookRun } from "@/components/book-confirm-dialog"
 import { ChoicePicker } from "@/components/choice-picker"
-import { MarkBadges, MarkedAmount, MarkProvider, MarkRow, useMarksFor } from "@/components/marks"
-import { PagedPdfPreview } from "@/components/pdf-preview"
-import { Card, CheckRow, SectionLabel, StatusBadge } from "@/components/review-screen"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
+import { MarkBadges, MarkedAmount, MarkRow, useMarksFor } from "@/components/marks"
+import { BookActions } from "@/components/review/book-actions"
+import { ChecksCard } from "@/components/review/checks-card"
+import {
+  BookedTotal,
+  Card,
+  SectionLabel,
+  StatusBadge,
+  TotalsCard,
+} from "@/components/review/primitives"
+import { ReviewLayout } from "@/components/review/review-layout"
+import { ReviewShell } from "@/components/review/review-shell"
+import { useBooking } from "@/components/review/use-booking"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
-import { Label } from "@/components/ui/label"
-import { Spinner } from "@/components/ui/spinner"
 import { config } from "@/lib/app-config"
 import type { HotelConfig } from "@/lib/config"
 import type { Account, EhfDocument, Fiken } from "@/lib/fiken"
@@ -59,7 +45,7 @@ import {
 } from "@/lib/hotel-booking"
 import { buildHotelMarks } from "@/lib/marks"
 import { pdfPageCount, renderPdfPage } from "@/lib/pdf-render"
-import { formatMoney, formatNok } from "@/lib/plan"
+import { formatNok } from "@/lib/plan"
 import { cn } from "@/lib/utils"
 
 export type HotelSelection = { kind: "ehf"; doc: EhfDocument } | { kind: "file"; file: File }
@@ -117,10 +103,6 @@ export function HotelReviewScreen({
   const [moves, setMoves] = useState<Moves>({})
   const [accounts, setAccounts] = useState<Record<string, string>>({})
   const [override, setOverride] = useState(false)
-  const queryClient = useQueryClient()
-  // What the user confirmed, kept as it was while the screen behind the dialog updates.
-  const [confirming, setConfirming] = useState<Confirming>()
-  const [progress, setProgress] = useState<string[]>([])
 
   const source = analysis.data?.source
   const prepared = useMemo(
@@ -129,107 +111,35 @@ export function HotelReviewScreen({
   )
 
   // After writing: Fiken as it is now goes into this invoice's cache, so the screen, and opening
-  // the invoice again, shows the purchase. Only Fiken is read again, not the PDF.
-  const reread = async (source: HotelSource) => {
-    try {
-      const fiken = await inspectHotel(client, hotel, source, { attach: true })
-      queryClient.setQueryData<Analysis>(analysisKey, (old) => old && { ...old, fiken })
-    } catch {
-      await queryClient.invalidateQueries({ queryKey: analysisKey, refetchType: "none" })
-    }
-    void queryClient.invalidateQueries({
-      queryKey: ["hotel-invoices", client.companySlug],
-      refetchType: "all",
-    })
-  }
-
-  const booking = useMutation({
-    mutationFn: async ({ mode, prepared, fiken }: Confirming) => {
-      setProgress([])
-      try {
-        return await bookHotel(client, prepared, fiken, mode, (step) =>
-          setProgress((p) => [...p, step]),
-        )
-      } finally {
-        // Also after a failure: what got written is in Fiken.
-        await reread(prepared.source)
-      }
+  // the invoice again, shows the purchase. Only Fiken is read again, not the PDF. Also after a
+  // failure: what got written is in Fiken.
+  const booking = useBooking<Confirming, HotelBookResult, Analysis>({
+    analysisKey,
+    book: ({ mode, prepared, fiken }, onStep) => bookHotel(client, prepared, fiken, mode, onStep),
+    reread: async ({ prepared }) => {
+      const fiken = await inspectHotel(client, hotel, prepared.source, { attach: true })
+      return (old) => ({ ...old, fiken })
     },
+    invalidateKeys: [["hotel-invoices", client.companySlug]],
   })
-  const closeBooking = () => {
-    setConfirming(undefined)
-    booking.reset()
-  }
 
   const invoice = source?.invoice
   const title = invoice ? `Faktura ${invoice.number}` : "Hotellfaktura"
   const docName =
     selection.kind === "ehf" ? (selection.doc.supplierName ?? "Hotellet") : selection.file.name
-  const refresh = () =>
-    analysis.refetch().then((r) => {
-      if (r.isSuccess) toast.success("Oppdatert fra Fiken")
-    })
 
   return (
-    <main className="attendee-reveal mx-auto flex min-h-dvh w-full max-w-7xl flex-col gap-6 p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6 lg:px-8">
-      <header className="shrink-0 pt-2">
-        <div className="flex min-h-9 items-center justify-between gap-3">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onBack}
-            disabled={booking.isPending}
-            className="-ml-3"
-          >
-            <ArrowLeft className="size-4" aria-hidden />
-            Tilbake
-          </Button>
-          {booking.isPending ? null : (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={refresh}
-              disabled={analysis.isFetching}
-              className="-mr-3 text-[var(--color-fg-base)]/70"
-            >
-              <RefreshCw
-                className={cn("size-4", analysis.isFetching && "animate-spin")}
-                aria-hidden
-              />
-              Oppdater
-            </Button>
-          )}
-        </div>
-        <h1 className="mt-2 text-4xl">{title}</h1>
-        <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[var(--color-fg-base)]/60">
-          <span>{companyName}</span>
-          <span aria-hidden>·</span>
-          <span className="break-all">{docName}</span>
-          {selection.kind === "ehf" ? <Badge variant="outline">EHF</Badge> : null}
-          {selection.kind === "file" ? <Badge variant="outline">Lokal fil</Badge> : null}
-        </p>
-      </header>
-
-      {analysis.isPending ? (
-        <div
-          className="flex min-h-[60svh] flex-col items-center justify-center gap-3 rounded-xl bg-[var(--color-bg-surface)]/50 text-sm text-[var(--color-fg-base)]/70"
-          aria-busy="true"
-        >
-          <Spinner className="size-6" />
-          Leser fakturaen og sjekker Fiken…
-        </div>
-      ) : null}
-
-      {analysis.isError ? (
-        <Alert variant="destructive">
-          <OctagonX aria-hidden />
-          <AlertTitle>
-            {analysis.data ? "Klarte ikke å oppdatere fra Fiken" : "Klarte ikke å lese fakturaen"}
-          </AlertTitle>
-          <AlertDescription>{analysis.error.message}</AlertDescription>
-        </Alert>
-      ) : null}
-
+    <ReviewShell
+      title={title}
+      companyName={companyName}
+      docName={docName}
+      badge={selection.kind === "ehf" ? "EHF" : "Lokal fil"}
+      onBack={onBack}
+      busy={booking.pending}
+      query={analysis}
+      loadingLabel="Leser fakturaen og sjekker Fiken…"
+      readErrorTitle="Klarte ikke å lese fakturaen"
+    >
       {analysis.data && prepared ? (
         <HotelReview
           hotel={hotel}
@@ -252,31 +162,22 @@ export function HotelReviewScreen({
           override={override}
           onOverride={setOverride}
           onBook={(mode) =>
-            analysis.data && setConfirming({ mode, prepared, fiken: analysis.data.fiken })
+            analysis.data && booking.start({ mode, prepared, fiken: analysis.data.fiken })
           }
-          disabled={booking.isPending}
+          disabled={booking.pending}
         />
       ) : null}
 
-      {confirming ? (
+      {booking.confirming ? (
         <ConfirmDialog
-          confirming={confirming}
+          confirming={booking.confirming}
           companyName={companyName}
-          run={
-            booking.isIdle
-              ? undefined
-              : {
-                  progress,
-                  pending: booking.isPending,
-                  error: booking.error,
-                  result: booking.data ? <BookedTotal result={booking.data} /> : null,
-                }
-          }
-          onCancel={closeBooking}
-          onConfirm={() => booking.mutate(confirming)}
+          run={booking.run((result) => ({ result: <BookedTotal result={result} /> }))}
+          onCancel={booking.close}
+          onConfirm={booking.confirm}
         />
       ) : null}
-    </main>
+    </ReviewShell>
   )
 }
 
@@ -363,190 +264,102 @@ function HotelReview({
   const blocked = blockers.length > 0
   const canBook = !blocked && (failed === 0 || override) && !disabled
   const marks = useMemo(() => buildHotelMarks(source.invoice), [source.invoice])
-  const [pdfOpen, setPdfOpen] = useState(true)
-  const [page, setPage] = useState(0)
-  // A number clicked in the cards turns to its page.
-  const revealPdf = useMemo(
-    () => (n: number) => {
-      setPdfOpen(true)
-      const mark = marks.find((m) => m.n === n)
-      if (mark) setPage(mark.box.page)
-    },
-    [marks],
-  )
   const groups = useMemo(() => groupByBill(plan.placements), [plan.placements])
   const moved = Object.keys(moves).length
 
   return (
-    <MarkProvider marks={marks} onReveal={revealPdf}>
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-start lg:gap-8">
-        <div className="flex min-w-0 flex-col gap-3 lg:order-2 lg:sticky lg:top-6 lg:max-h-[calc(100dvh-3rem)] lg:overflow-y-auto">
-          <SectionLabel>Fakturaen</SectionLabel>
-          {preview ? (
-            <PagedPdfPreview
-              pdf={pdf}
-              first={preview}
-              count={pageCount}
-              page={page}
-              onPage={setPage}
-              marks={marks}
-              open={pdfOpen}
-              onOpenChange={setPdfOpen}
-              title="Fakturaen"
-            />
-          ) : (
-            <Alert>
-              <FileText aria-hidden />
-              <AlertTitle>Klarte ikke å vise fakturaen</AlertTitle>
-              <AlertDescription>
-                Tallene er likevel lest. Åpne fakturaen i Fiken for å sammenligne.
-              </AlertDescription>
-            </Alert>
-          )}
-        </div>
+    <ReviewLayout
+      pdf={{ pdf, preview, pageCount }}
+      marks={marks}
+      pdfTitle="Fakturaen"
+      pdfFallback={{
+        title: "Klarte ikke å vise fakturaen",
+        description: "Tallene er likevel lest. Åpne fakturaen i Fiken for å sammenligne.",
+      }}
+    >
+      <TotalsCard
+        subtitle={`${source.invoice.supplierName ?? "Hotellet"}${plan.kid ? ` · KID ${plan.kid}` : ""}`}
+        status={<StatusBadge blocked={blocked} failed={failed} />}
+        items={[
+          { label: "Fakturadato", value: formatDay(plan.date) },
+          { label: "Forfall", value: plan.dueDate ? formatDay(plan.dueDate) : "–" },
+          { label: "Fakturatotal", value: formatNok(source.invoice.total) },
+        ]}
+      />
 
-        <div className="flex min-w-0 flex-col gap-6 lg:order-1">
-          <Totals prepared={prepared} blocked={blocked} failed={failed} />
-
-          <div className="flex flex-col gap-3">
-            <SectionLabel>Kjøpet</SectionLabel>
-            <PurchaseCard plan={plan} fiken={fiken} />
-          </div>
-
-          <div className="flex flex-col gap-3">
-            <SectionLabel>Side 1 av fakturaen</SectionLabel>
-            <InvoiceSummary plan={plan} prepared={prepared} />
-          </div>
-
-          <div className="flex flex-col gap-3">
-            <SectionLabel
-              aside={
-                moved > 0 ? (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    onClick={onReset}
-                    className="text-[var(--color-fg-base)]/70"
-                  >
-                    <Undo2 className="size-3.5" aria-hidden />
-                    Tilbakestill {moved} {moved === 1 ? "flytting" : "flyttinger"}
-                  </Button>
-                ) : null
-              }
-            >
-              Kategorier
-            </SectionLabel>
-            <p className="-mt-1 text-xs text-[var(--color-fg-base)]/50">
-              Oppskriften foreslår en kategori per linje. Flytt en regning eller en linje hvis den
-              hører hjemme et annet sted.
-            </p>
-            {plan.unplaced.length > 0 ? (
-              <CategoryCard
-                hotel={hotel}
-                groups={groups}
-                plan={plan}
-                fikenAccounts={fiken.accounts}
-                onMove={onMove}
-              />
-            ) : null}
-            {hotel.categories.map((c) => (
-              <CategoryCard
-                key={c.id}
-                hotel={hotel}
-                category={c.id}
-                groups={groups}
-                plan={plan}
-                fikenAccounts={fiken.accounts}
-                account={accounts[c.id] ?? c.account}
-                onAccount={(a) => onAccount(c.id, a)}
-                onMove={onMove}
-              />
-            ))}
-          </div>
-
-          <ChecksCard checks={checks} blockers={blockers} />
-
-          {!blocked ? (
-            <div className="flex flex-col gap-3">
-              {failed > 0 ? (
-                <div className="flex items-start gap-3 rounded-xl bg-[var(--color-bg-surface)] px-4 py-3.5">
-                  <Checkbox
-                    id="override"
-                    checked={override}
-                    onCheckedChange={(v) => onOverride(v === true)}
-                    className="mt-0.5"
-                  />
-                  <Label htmlFor="override" className="font-normal leading-snug">
-                    Jeg har sett avvikene og vil føre likevel.
-                  </Label>
-                </div>
-              ) : null}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Button
-                  disabled={!canBook}
-                  onClick={() => onBook("create")}
-                  className="w-full sm:order-2"
-                >
-                  <CircleCheck className="size-5" aria-hidden />
-                  Bokfør
-                </Button>
-                <Button
-                  variant="surface"
-                  disabled={!canBook}
-                  onClick={() => onBook("draft")}
-                  className="w-full"
-                >
-                  <FilePen className="size-5" aria-hidden />
-                  Lag utkast
-                </Button>
-              </div>
-              <p className="text-xs text-[var(--color-fg-base)]/50">
-                «Lag utkast» legger kjøpet i Fiken uten å bokføre, så du kan se over der først.
-                «Bokfør» fører det med en gang som ubetalt leverandørgjeld.
-              </p>
-            </div>
-          ) : null}
-        </div>
+      <div className="flex flex-col gap-3">
+        <SectionLabel>Kjøpet</SectionLabel>
+        <PurchaseCard plan={plan} fiken={fiken} />
       </div>
-    </MarkProvider>
-  )
-}
 
-function Totals({
-  prepared: { plan, source },
-  blocked,
-  failed,
-}: {
-  prepared: HotelPrepared
-  blocked: boolean
-  failed: number
-}) {
-  const items = [
-    { label: "Fakturadato", value: formatDay(plan.date) },
-    { label: "Forfall", value: plan.dueDate ? formatDay(plan.dueDate) : "–" },
-    { label: "Fakturatotal", value: formatNok(source.invoice.total) },
-  ]
-  return (
-    <section className="@container flex flex-col gap-3 rounded-xl bg-[var(--color-bg-surface)] p-4 sm:p-5">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-[var(--color-fg-base)]/60">
-          {source.invoice.supplierName ?? "Hotellet"}
-          {plan.kid ? ` · KID ${plan.kid}` : ""}
+      <div className="flex flex-col gap-3">
+        <SectionLabel>Side 1 av fakturaen</SectionLabel>
+        <InvoiceSummary plan={plan} prepared={prepared} />
+      </div>
+
+      <div className="flex flex-col gap-3">
+        <SectionLabel
+          aside={
+            moved > 0 ? (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={onReset}
+                className="text-[var(--color-fg-base)]/70"
+              >
+                <Undo2 className="size-3.5" aria-hidden />
+                Tilbakestill {moved} {moved === 1 ? "flytting" : "flyttinger"}
+              </Button>
+            ) : null
+          }
+        >
+          Kategorier
+        </SectionLabel>
+        <p className="-mt-1 text-xs text-[var(--color-fg-base)]/50">
+          Oppskriften foreslår en kategori per linje. Flytt en regning eller en linje hvis den hører
+          hjemme et annet sted.
         </p>
-        <StatusBadge blocked={blocked} failed={failed} />
-      </div>
-      <dl className="grid gap-x-4 gap-y-2 @xl:grid-cols-3">
-        {items.map((item) => (
-          <div
-            key={item.label}
-            className="flex items-baseline justify-between gap-3 @xl:flex-col @xl:items-start @xl:gap-0.5"
-          >
-            <dt className="text-sm text-[var(--color-fg-base)]/60">{item.label}</dt>
-            <dd className="tabular text-lg">{item.value}</dd>
-          </div>
+        {plan.unplaced.length > 0 ? (
+          <CategoryCard
+            hotel={hotel}
+            groups={groups}
+            plan={plan}
+            fikenAccounts={fiken.accounts}
+            onMove={onMove}
+          />
+        ) : null}
+        {hotel.categories.map((c) => (
+          <CategoryCard
+            key={c.id}
+            hotel={hotel}
+            category={c.id}
+            groups={groups}
+            plan={plan}
+            fikenAccounts={fiken.accounts}
+            account={accounts[c.id] ?? c.account}
+            onAccount={(a) => onAccount(c.id, a)}
+            onMove={onMove}
+          />
         ))}
-      </dl>
-    </section>
+      </div>
+
+      <ChecksCard
+        checks={checks}
+        blockers={blockers}
+        subtitle="Linjene mot side 1, mva-spesifikasjonen og fakturatotal"
+      />
+
+      {!blocked ? (
+        <BookActions
+          failed={failed}
+          override={override}
+          onOverride={onOverride}
+          canBook={canBook}
+          onBook={onBook}
+          note="«Lag utkast» legger kjøpet i Fiken uten å bokføre, så du kan se over der først. «Bokfør» fører det med en gang som ubetalt leverandørgjeld."
+        />
+      ) : null}
+    </ReviewLayout>
   )
 }
 
@@ -898,93 +711,5 @@ function SummaryRow({
         <MarkedAmount marks={marks}>{formatNok(amount)}</MarkedAmount>
       </div>
     </MarkRow>
-  )
-}
-
-export function ChecksCard({
-  checks,
-  blockers,
-  subtitle = "Linjene mot side 1, mva-spesifikasjonen og fakturatotal",
-}: {
-  checks: HotelPrepared["checks"]
-  blockers: string[]
-  subtitle?: string
-}) {
-  const failed = checks.filter((c) => !c.ok)
-  // Passing checks with a note stay in view next to the deviations; the rest fold away.
-  const noted = checks.filter((c) => c.ok && c.note)
-  const passed = checks.filter((c) => c.ok && !c.note)
-  return (
-    <div className="flex flex-col gap-3">
-      <SectionLabel>Kontroller</SectionLabel>
-      {blockers.length > 0 ? (
-        <Alert variant="destructive">
-          <OctagonX aria-hidden />
-          <AlertTitle>Kan ikke føres</AlertTitle>
-          <AlertDescription>
-            <ul className="list-disc space-y-1 pl-4">
-              {blockers.map((b) => (
-                <li key={b}>{b}</li>
-              ))}
-            </ul>
-          </AlertDescription>
-        </Alert>
-      ) : null}
-      <Card
-        icon={<ListChecks />}
-        title={
-          <>
-            {failed.length === 0 ? "Alt stemmer" : `${failed.length} av ${checks.length} avviker`}
-            {noted.length > 0 ? (
-              <Badge className="ml-2 bg-[var(--color-fg-warning)]/15 align-middle text-[var(--color-fg-warning)]">
-                {noted.length} {noted.length === 1 ? "merknad" : "merknader"}
-              </Badge>
-            ) : null}
-          </>
-        }
-        subtitle={subtitle}
-      >
-        {failed.length + noted.length > 0 ? (
-          <ul className="mt-4 flex flex-col gap-3">
-            {[...failed, ...noted].map((c) => (
-              <CheckRow key={c.label} check={c} />
-            ))}
-          </ul>
-        ) : null}
-        <details className="group mt-4 border-t border-white/10 pt-3">
-          <summary className="flex cursor-pointer list-none items-center gap-2 text-sm text-[var(--color-fg-base)]/70 hover:text-[var(--color-fg-base)] [&::-webkit-details-marker]:hidden">
-            <ChevronRight
-              className="size-4 shrink-0 transition-transform group-open:rotate-90"
-              aria-hidden
-            />
-            {failed.length + noted.length === 0
-              ? `Vis de ${checks.length} kontrollene`
-              : `Vis de ${passed.length} som stemmer`}
-          </summary>
-          <ul className="mt-3 flex flex-col gap-3">
-            {passed.map((c) => (
-              <CheckRow key={c.label} check={c} />
-            ))}
-          </ul>
-        </details>
-      </Card>
-    </div>
-  )
-}
-
-/** After booking: the purchase as Fiken booked it, against the total on the PDF. */
-export function BookedTotal({
-  result,
-}: {
-  result: { total?: { actual: number; expected: number; currency?: string } }
-}) {
-  if (!result.total) return null
-  const { actual, expected, currency } = result.total
-  const ok = actual === expected
-  return (
-    <StepRow ok={ok}>
-      Kjøpet i Fiken: <span className="tabular">{formatMoney(actual, currency)}</span>
-      {ok ? "" : ` (forventet ${formatMoney(expected, currency)} – sjekk kjøpet i Fiken)`}
-    </StepRow>
   )
 }
