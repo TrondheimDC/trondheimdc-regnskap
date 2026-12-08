@@ -18,6 +18,7 @@ import {
   LogOut,
   ReceiptText,
   RefreshCw,
+  Smartphone,
   Upload,
 } from "lucide-react"
 import { usePathname } from "next/navigation"
@@ -39,6 +40,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { UtleggReviewScreen, type UtleggSelection } from "@/components/utlegg-review-screen"
+import { VippsReviewScreen, type VippsSelection } from "@/components/vipps-review-screen"
 import { API_BASE, config } from "@/lib/app-config"
 import { listReportDocuments, pickCompany, type ReportDocument } from "@/lib/booking"
 import { type Company, type EhfDocument, Fiken, type InboxDocument } from "@/lib/fiken"
@@ -49,6 +51,8 @@ import { detectPdfKind } from "@/lib/pdf-kind"
 import { formatNok } from "@/lib/plan"
 import { cn } from "@/lib/utils"
 import { listUtleggDocuments } from "@/lib/utlegg-booking"
+import { formatDateNo, periodFromFilename } from "@/lib/vipps"
+import { listVippsDocuments } from "@/lib/vipps-booking"
 
 /**
  * The app's screens: the inbox, a bilag from it, the hotel's invoice, an utleggsrapport, or a local
@@ -61,6 +65,7 @@ type Route =
   | { page: "bilag"; documentId: string }
   | { page: "hotell"; ehfId: string }
   | { page: "utlegg"; documentId: string }
+  | { page: "vipps"; documentId: string }
   | { page: "file" }
 
 function parseRoute(pathname: string): Route | undefined {
@@ -72,17 +77,20 @@ function parseRoute(pathname: string): Route | undefined {
   if (ehfId) return { page: "hotell", ehfId }
   const utleggId = path.match(/^\/utlegg\/(\d+)$/)?.[1]
   if (utleggId) return { page: "utlegg", documentId: utleggId }
+  const vippsId = path.match(/^\/vipps\/(\d+)$/)?.[1]
+  if (vippsId) return { page: "vipps", documentId: vippsId }
   const documentId = path.match(/^\/bilag\/(\d+)$/)?.[1]
   return documentId ? { page: "bilag", documentId } : undefined
 }
 
 /** The front page shows one kind of bilag at a time; each tab has its own path. */
-type Tab = "utlegg" | "checkin" | "hotell" | "adhoc"
+type Tab = "utlegg" | "checkin" | "vipps" | "hotell" | "adhoc"
 
 /** The configured tabs, in order. The first is the front page. */
 const TABS: Tab[] = [
   ...(config.utlegg ? (["utlegg"] as const) : []),
   "checkin",
+  ...(config.vipps ? (["vipps"] as const) : []),
   ...(config.hotel ? (["hotell"] as const) : []),
   "adhoc",
 ]
@@ -90,6 +98,7 @@ const TABS: Tab[] = [
 const TAB_PATH: Record<Tab, string> = {
   utlegg: "/utlegg",
   checkin: "/checkin",
+  vipps: "/vipps",
   hotell: "/hotell",
   adhoc: "/ad-hoc",
   ...{ [TABS[0] ?? "checkin"]: "/" },
@@ -207,7 +216,17 @@ const utleggQuery = (client?: Fiken) =>
     enabled: client !== undefined && config.utlegg !== undefined,
   })
 
-/** Whether a picked PDF is the hotel's invoice, an utleggsrapport or a Checkin bilag. */
+const vippsQuery = (client?: Fiken) =>
+  queryOptions({
+    queryKey: ["vipps-docs", client?.companySlug],
+    queryFn: () =>
+      client && config.vipps
+        ? listVippsDocuments(client, config.vipps)
+        : Promise.reject(new Error("Ikke koblet til Fiken")),
+    enabled: client !== undefined && config.vipps !== undefined,
+  })
+
+/** What a picked PDF is: hotel invoice, utleggsrapport, Vipps report or Checkin bilag. */
 const fileKindQuery = (file?: File) =>
   queryOptions({
     queryKey: ["file-kind", file?.name, file?.size, file?.lastModified],
@@ -228,6 +247,7 @@ function Workspace({ route, onLogout }: { route: Route; onLogout: () => void }) 
   const docId = route.page === "bilag" ? route.documentId : undefined
   const ehfId = route.page === "hotell" ? route.ehfId : undefined
   const utleggId = route.page === "utlegg" ? route.documentId : undefined
+  const vippsId = route.page === "vipps" ? route.documentId : undefined
   const fileOpen = route.page === "file"
 
   const session = useQuery({
@@ -251,6 +271,7 @@ function Workspace({ route, onLogout }: { route: Route; onLogout: () => void }) 
   const inbox = useQuery(inboxQuery(client))
   const hotelInvoices = useQuery(hotelQuery(client))
   const utleggDocs = useQuery(utleggQuery(client))
+  const vippsDocs = useQuery(vippsQuery(client))
 
   const choose = (c: Company) => {
     localStorage.setItem(COMPANY_KEY, c.slug)
@@ -277,6 +298,15 @@ function Workspace({ route, onLogout }: { route: Route; onLogout: () => void }) 
       : utleggDoc
         ? { kind: "utlegg", doc: utleggDoc }
         : undefined
+  const vippsDoc = vippsId
+    ? vippsDocs.data?.find((d) => String(d.documentId) === vippsId)
+    : undefined
+  const vippsSelection: VippsSelection | undefined =
+    file && fileKind.data === "vipps"
+      ? { kind: "file", file }
+      : vippsDoc
+        ? { kind: "vipps", doc: vippsDoc }
+        : undefined
   const selection: Selection | undefined =
     file && fileKind.data === "checkin"
       ? { kind: "file", file }
@@ -290,8 +320,9 @@ function Workspace({ route, onLogout }: { route: Route; onLogout: () => void }) 
     if (lostFile) window.history.replaceState(null, "", TAB_PATH.adhoc)
   }, [lostFile])
 
-  const open = (s: Selection | HotelSelection | UtleggSelection) => {
+  const open = (s: Selection | HotelSelection | UtleggSelection | VippsSelection) => {
     if (s.kind === "inbox") return navigate(`/bilag/${s.doc.documentId}`)
+    if (s.kind === "vipps") return navigate(`/vipps/${s.doc.documentId}`)
     if (s.kind === "ehf") return navigate(`/hotell/${s.doc.ehfDocumentId}`)
     if (s.kind === "utlegg") return navigate(`/utlegg/${s.doc.documentId}`)
     queryClient.setQueryData(FILE_KEY, s.file)
@@ -365,6 +396,17 @@ function Workspace({ route, onLogout }: { route: Route; onLogout: () => void }) 
     )
   }
 
+  if (vippsSelection && config.vipps && session.data && company && client) {
+    return (
+      <VippsReviewScreen
+        client={client}
+        companyName={company.name}
+        selection={vippsSelection}
+        onBack={() => navigate(TAB_PATH[vippsSelection.kind === "file" ? "adhoc" : "vipps"])}
+      />
+    )
+  }
+
   if (file && !fileKind.data && !fileKind.isError) return <AppLoading label="Åpner bilaget…" />
 
   if (selection && session.data && company && client) {
@@ -410,6 +452,25 @@ function Workspace({ route, onLogout }: { route: Route; onLogout: () => void }) 
         actions={
           <Button onClick={() => navigate(TAB_PATH.utlegg)} className="w-full sm:w-auto">
             Til utlegg
+          </Button>
+        }
+      />
+    )
+  }
+
+  // Opened from a link or reload: wait for the list to know which report it is.
+  if (vippsId && !vippsDocs.isError) {
+    if (!vippsDocs.data) return <AppLoading label="Åpner Vipps-rapporten…" />
+    return (
+      <ErrorScreen
+        illustration={
+          <FileQuestion className="mx-auto size-20 text-[var(--color-fg-brand)]" aria-hidden />
+        }
+        title="Fant ikke Vipps-rapporten"
+        body="Den ligger ikke i innboksen i Fiken."
+        actions={
+          <Button onClick={() => navigate(TAB_PATH.vipps)} className="w-full sm:w-auto">
+            Til Vipps
           </Button>
         }
       />
@@ -552,18 +613,27 @@ function readFilter(): Filter {
 const TAB_LABEL: Record<Tab, string> = {
   utlegg: "Utlegg",
   checkin: "Checkin",
+  vipps: "Vipps",
   hotell: "Hotell",
   adhoc: "Ad hoc",
 }
 const TAB_ICON: Record<Tab, typeof FileText> = {
   utlegg: ReceiptText,
   checkin: FileText,
+  vipps: Smartphone,
   hotell: Hotel,
   adhoc: Upload,
 }
 
 const isOpenReport = (d: ReportDocument) => !d.used
-const isOpenUtlegg = (d: InboxDocument) => !d.status
+/** "Vipps 01.01.2026–08.12.2026" from the portal's file name, else the name in Fiken. */
+function vippsTitle(doc: InboxDocument) {
+  const period = periodFromFilename(doc.filename)
+  return period ? `Vipps ${formatDateNo(period.from)}–${formatDateNo(period.to)}` : doc.name
+}
+
+/** An inbox document (utleggsrapport, Vipps report) is left to book until Fiken has attached it. */
+const isOpenInbox = (d: InboxDocument) => !d.status
 const isOpenHotel = (d: EhfDocument) => d.status === "unprocessed"
 
 /** How many are left to book, once the list is in. */
@@ -578,7 +648,7 @@ function Picker({
 }: {
   tab: Tab
   client?: Fiken
-  onPick: (s: Selection | HotelSelection | UtleggSelection) => void
+  onPick: (s: Selection | HotelSelection | UtleggSelection | VippsSelection) => void
 }) {
   const [filter, setFilterState] = useState(readFilter)
   const setFilter = (f: Filter) => {
@@ -591,13 +661,15 @@ function Picker({
   const inbox = useQuery(inboxQuery(client))
   const utlegg = useQuery(utleggQuery(client))
   const hotel = useQuery(hotelQuery(client))
+  const vipps = useQuery(vippsQuery(client))
   const counts: Record<Tab, number | undefined> = {
     checkin: openCount(inbox.data, isOpenReport),
-    utlegg: openCount(utlegg.data, isOpenUtlegg),
+    utlegg: openCount(utlegg.data, isOpenInbox),
+    vipps: openCount(vipps.data, isOpenInbox),
     hotell: openCount(hotel.data, isOpenHotel),
     adhoc: undefined,
   }
-  const active = tab === "adhoc" ? undefined : { checkin: inbox, utlegg, hotell: hotel }[tab]
+  const active = tab === "adhoc" ? undefined : { checkin: inbox, utlegg, vipps, hotell: hotel }[tab]
   const showAll = () => setFilter("all")
   const panelId = `panel-${tab}`
 
@@ -679,9 +751,15 @@ function Picker({
             key={`utlegg-${filter}`}
             query={utlegg}
             filter={filter}
-            isOpen={isOpenUtlegg}
+            isOpen={isOpenInbox}
             keyOf={(d) => d.documentId}
-            card={(doc) => <UtleggCard doc={doc} onPick={() => onPick({ kind: "utlegg", doc })} />}
+            card={(doc) => (
+              <InboxCard
+                doc={doc}
+                icon={ReceiptText}
+                onPick={() => onPick({ kind: "utlegg", doc })}
+              />
+            )}
             loading="Henter utleggsrapporter fra innboksen…"
             error="Klarte ikke å hente utleggsrapporter"
             none={{
@@ -691,6 +769,33 @@ function Picker({
             done={{
               title: "Alle utlegg er ført",
               body: "Nye utleggsrapporter dukker opp her når de kommer til innboksen.",
+            }}
+            onShowAll={showAll}
+          />
+        ) : tab === "vipps" ? (
+          <DocList
+            key={`vipps-${filter}`}
+            query={vipps}
+            filter={filter}
+            isOpen={isOpenInbox}
+            keyOf={(d) => d.documentId}
+            card={(doc) => (
+              <InboxCard
+                doc={doc}
+                icon={Smartphone}
+                title={vippsTitle(doc)}
+                onPick={() => onPick({ kind: "vipps", doc })}
+              />
+            )}
+            loading="Henter Vipps-rapporter fra innboksen…"
+            error="Klarte ikke å hente Vipps-rapporter"
+            none={{
+              title: "Ingen Vipps-rapporter",
+              body: "Last ned perioderapporten (PDF) fra Vipps-portalen og send den til innboksen i Fiken.",
+            }}
+            done={{
+              title: "Alle Vipps-rapporter er ført",
+              body: "Nye perioderapporter dukker opp her når de kommer til innboksen.",
             }}
             onShowAll={showAll}
           />
@@ -750,7 +855,7 @@ function FileDrop({ onFile }: { onFile: (file: File) => void }) {
         <h2 className="text-2xl">Åpne en PDF</h2>
         <p className="mt-2 max-w-sm text-sm text-[var(--color-fg-base)]/70">
           Se tallene og kontrollene for et bilag, en utleggsrapport eller hotellfakturaen. For å
-          føre den må den ligge i Fiken.
+          føre den må den ligge i Fiken. En perioderapport fra Vipps føres rett herfra.
         </p>
         <div className="mt-6">
           <Button asChild variant="outline">
@@ -778,7 +883,7 @@ function FileDrop({ onFile }: { onFile: (file: File) => void }) {
   )
 }
 
-/** Utlegg / Checkin / Hotell / Ad hoc; the lists show how many are left to book. */
+/** Utlegg / Checkin / Vipps / Hotell / Ad hoc; the lists show how many are left to book. */
 function Tabs({
   current,
   counts,
@@ -973,7 +1078,19 @@ function EmptyState({
   )
 }
 
-function UtleggCard({ doc, onPick }: { doc: InboxDocument; onPick: () => void }) {
+/** A report in Fiken's inbox (utleggsrapport, Vipps perioderapport). */
+function InboxCard({
+  doc,
+  icon: Icon,
+  title = doc.name,
+  onPick,
+}: {
+  doc: InboxDocument
+  icon: typeof FileText
+  /** Heading; the document's name in Fiken by default. */
+  title?: string
+  onPick: () => void
+}) {
   return (
     <Button
       variant="surface"
@@ -989,10 +1106,10 @@ function UtleggCard({ doc, onPick }: { doc: InboxDocument; onPick: () => void })
               : "bg-[var(--color-fg-brand)]/15 text-[var(--color-fg-brand)]",
           )}
         >
-          <ReceiptText className="size-5" aria-hidden />
+          <Icon className="size-5" aria-hidden />
         </span>
         <span className="flex min-w-0 flex-1 flex-col font-normal">
-          <span className="font-display text-2xl leading-tight break-words">{doc.name}</span>
+          <span className="font-display text-2xl leading-tight break-words">{title}</span>
           <span className="mt-0.5 truncate text-sm opacity-60">{doc.filename}</span>
         </span>
         {doc.status ? (

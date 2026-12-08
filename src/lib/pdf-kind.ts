@@ -4,19 +4,21 @@
 import { pdfPages } from "./checkin.ts"
 import { looksLikeHotelInvoice } from "./hotel.ts"
 import { type PdfInfo, pdfInfo, utleggFormat } from "./utlegg.ts"
+import { looksLikeVippsReport } from "./vipps.ts"
 
 type Pages = Awaited<ReturnType<typeof pdfPages>>
 
-export type PdfKind = "hotel" | "utlegg" | "checkin"
+export type PdfKind = "hotel" | "utlegg" | "vipps" | "checkin"
 
 /**
  * The hotel's invoice, an utleggsrapport (any format of the form, so a newer one gets a clear
- * "not read yet" instead of the wrong screen) or a Checkin bilag. Checkin is the fallback: its
- * review explains what it couldn't read.
+ * "not read yet" instead of the wrong screen), Vipps' perioderapport or a Checkin bilag. Checkin
+ * is the fallback: its review explains what it couldn't read.
  */
 export function pdfKind(pages: Pages, info: PdfInfo = {}): PdfKind {
   if (looksLikeHotelInvoice(pages)) return "hotel"
   if (utleggFormat(pages, info) !== undefined) return "utlegg"
+  if (looksLikeVippsReport(pages)) return "vipps"
   return "checkin"
 }
 

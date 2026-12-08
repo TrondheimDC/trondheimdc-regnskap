@@ -7,6 +7,7 @@ import type { VatType } from "./fiken.ts"
 import type { HotelInvoice, HotelPlan, Split } from "./hotel.ts"
 import { formatNok, netFromGross, type Plan } from "./plan.ts"
 import { type UtleggPlan, type Utleggsrapport, vatTerm } from "./utlegg.ts"
+import type { VippsAmounts, VippsPlan, VippsReport } from "./vipps.ts"
 
 /** Checkin rounds VAT per ticket, we round per line, so allow a little drift. */
 const TOLERANCE_ORE = 100
@@ -987,4 +988,131 @@ export function verifyUtlegg(report: Utleggsrapport, plan: UtleggPlan): Check[] 
     })
   const currency = report.payoutCurrency
   return currency === "NOK" ? checks : checks.map((c) => ({ ...c, currency }))
+}
+
+/**
+ * The Vipps perioderapport against itself: each sales unit's days against its row in "Totaler for
+ * perioden", and the sales against what is paid out. Money still at Vipps is a note, not an error.
+ */
+export function verifyVippsReport(report: VippsReport, plan: VippsPlan): Check[] {
+  const checks: Check[] = []
+  const fields: [keyof VippsAmounts, string][] = [
+    ["charges", "Belastninger"],
+    ["refunds", "Refusjoner"],
+    ["fees", "Gebyrer"],
+    ["payout", "Utbetalt"],
+  ]
+  for (const unit of report.units) {
+    if (!unit.total) {
+      checks.push({
+        label: `Salgssted ${unit.msn} står ikke i totalene`,
+        expected: 0,
+        actual: 0,
+        ok: false,
+        detail: "Dagene kan ikke kontrolleres mot noe",
+        hint: "Sammenlign dagene med rapporten før du fører.",
+      })
+      continue
+    }
+    if (unit.days.length === 0) {
+      checks.push({
+        label: `Salgssted ${unit.msn} har ingen dager`,
+        expected: 0,
+        actual: unit.total.charges,
+        ok: unit.total.charges === 0 && unit.total.refunds === 0,
+        detail: "Står i totalene, men fant ingen daglige totaler",
+        hint: "Rapporten er trolig lest feil. Før salgene for hånd i Fiken.",
+      })
+      continue
+    }
+    for (const [field, label] of fields) {
+      const days = unit.days.reduce((s, d) => s + d[field], 0)
+      checks.push({
+        label: `${label} ${unit.msn}: dagene mot totalen`,
+        expected: days,
+        actual: unit.total[field],
+        ok: days === unit.total[field],
+        source: "dagene",
+        reference: "totalen",
+        hint: "En rad er trolig lest feil fra PDF-en. Sammenlign med rapporten.",
+      })
+    }
+    const counts = unit.days.reduce((s, d) => s + d.chargeCount, 0)
+    if (counts !== unit.total.chargeCount)
+      checks.push({
+        label: `Antall betalinger ${unit.msn}`,
+        expected: 0,
+        actual: 0,
+        ok: false,
+        detail: `${counts} på dagene, ${unit.total.chargeCount} i totalen`,
+        hint: "En rad er trolig lest feil fra PDF-en. Sammenlign med rapporten.",
+      })
+    const sold = unit.days.reduce((s, d) => s + d.charges - d.refunds - d.fees, 0)
+    const paid = unit.days.reduce((s, d) => s + d.payout, 0)
+    checks.push({
+      label: `Salg minus gebyr ${unit.msn} er utbetalt`,
+      expected: sold,
+      actual: paid,
+      ok: true,
+      source: "salg − gebyr",
+      reference: "utbetalt",
+      note:
+        sold === paid
+          ? undefined
+          : sold > paid
+            ? `${formatNok(sold - paid)} er ikke utbetalt i perioden. Det kommer på en senere utbetaling.`
+            : `Utbetalt er ${formatNok(paid - sold)} mer enn salg minus gebyr i perioden. Rapporten starter trolig midt i et oppgjør.`,
+    })
+  }
+  for (const x of plan.settlements.filter((x) => !x.complete))
+    checks.push({
+      label: `Oppgjøret ${x.msn} ${formatDayNo(x.date)}: salg minus gebyr mot utbetalt`,
+      expected: x.sold - x.fees,
+      actual: x.payout,
+      ok: true,
+      source: "salg − gebyr",
+      reference: "utbetalt",
+      note: "Rapporten starter etter at oppgjøret begynte, så gebyret er ikke helt. Oppgjøret føres ikke herfra; ta en rapport fra forrige utbetaling.",
+    })
+  const charged = report.units.reduce(
+    (s, u) => s + (u.total?.charges ?? 0) - (u.total?.refunds ?? 0),
+    0,
+  )
+  checks.push({
+    label: "Salgene mot belastninger minus refusjoner",
+    expected: plan.gross,
+    actual: charged,
+    ok: plan.gross === charged,
+    source: "salgene",
+    reference: "Vipps",
+    hint: "Ikke alle dagene ble til salg. Sammenlign med rapporten.",
+  })
+  return checks
+}
+
+const formatDayNo = (date: string) => date.split("-").reverse().join(".")
+
+/**
+ * The Vipps account in Fiken after booking against what Vipps still holds: what was sold after the
+ * last payout. Off means a settlement is missing in Fiken (or booked twice). Never blocks.
+ */
+export function verifyVippsBalance(b: {
+  account: string
+  now: number
+  after: number
+  unpaid: number
+}): Check {
+  return {
+    label: `Saldo ${b.account} etter føring mot det Vipps ikke har utbetalt`,
+    expected: b.after,
+    actual: b.unpaid,
+    ok: true,
+    pinned: true,
+    source: `etter føring (nå ${formatNok(b.now)})`,
+    reference: "ikke utbetalt",
+    note:
+      b.after === b.unpaid
+        ? undefined
+        : "Saldoen går ikke opp. Kanskje mangler et oppgjør i Fiken, eller noe er ført to ganger. Se Vipps-kontoen i Fiken.",
+  }
 }

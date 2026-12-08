@@ -21,7 +21,13 @@ import {
   minTdcDescription,
   OTHER_REPORT,
 } from "../../test/min-tdc-fixture"
-import { HOTEL_INVOICE, MARCH_2026, UTLEGG_REPORT, UTLEGG_REPORT_V2 } from "../../test/pdf-fixture"
+import {
+  HOTEL_INVOICE,
+  MARCH_2026,
+  UTLEGG_REPORT,
+  UTLEGG_REPORT_V2,
+  VIPPS_REPORT,
+} from "../../test/pdf-fixture"
 
 const SLUG = config.companySlug ?? "trondheimdc"
 const CHECKIN = config.checkinAccount
@@ -108,6 +114,15 @@ function createState() {
         createdAt: "2030-11-08T10:00:00Z",
         documentUrl: `${FIKEN_API_URL}/companies/${SLUG}/inbox/7005/file`,
       },
+      {
+        documentId: 7006,
+        name: "Perioderapport_2030-01-01__2030-11-30.pdf",
+        filename: "Perioderapport_2030-01-01__2030-11-30.pdf",
+        description: "",
+        status: false,
+        createdAt: "2030-12-01T10:00:00Z",
+        documentUrl: `${FIKEN_API_URL}/companies/${SLUG}/inbox/7006/file`,
+      },
     ],
     ehf: [
       {
@@ -156,6 +171,19 @@ function createState() {
         supplierAccountCode: "2400:20077",
         inactive: false,
       },
+      ...(config.vipps?.customer?.organizationNumber
+        ? [
+            {
+              contactId: 504,
+              name: "Vipps MobilePay AS",
+              organizationNumber: config.vipps.customer.organizationNumber,
+              customer: true,
+              supplier: false,
+              customerAccountCode: "1500:10004",
+              inactive: false,
+            },
+          ]
+        : []),
     ] as Contact[],
     bankAccounts: [
       {
@@ -175,6 +203,18 @@ function createState() {
         inactive: false,
         reconciledDate: null,
       },
+      ...(config.vipps
+        ? [
+            {
+              bankAccountId: 12134849122,
+              name: "Vipps",
+              accountCode: config.vipps.paymentAccount,
+              type: "normal",
+              inactive: false,
+              reconciledDate: null,
+            },
+          ]
+        : []),
     ],
     sales: [] as Record<string, unknown>[],
     purchases: [] as Record<string, unknown>[],
@@ -334,6 +374,7 @@ export const handlers = [
           7003: UTLEGG_REPORT_V2,
           7004: MIN_TDC_REPORT,
           7005: OTHER_REPORT,
+          7006: VIPPS_REPORT,
         } as Record<number, Uint8Array>
       )[Number(params.id)] ?? MARCH_2026,
     ),

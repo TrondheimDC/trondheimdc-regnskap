@@ -611,9 +611,21 @@ export class Fiken {
     return this.attach(target, { ehfDocumentId })
   }
 
+  /** Uploads a file (e.g. a PDF picked in the browser) as an attachment. */
+  attachFile(target: AttachTarget, data: Uint8Array, filename: string): Promise<void> {
+    if (!/\.(pdf|png|jpe?g|gif)$/i.test(filename))
+      throw new Error(`Fiken tar bare imot PDF og bilder som vedlegg, ikke ${filename}`)
+    const form = new FormData()
+    form.set("filename", filename)
+    const type = /\.pdf$/i.test(filename) ? "application/pdf" : ""
+    form.set("file", new Blob([data.slice()], { type }), filename)
+    return this.attach(target, {}, form)
+  }
+
   private async attach(
     target: AttachTarget,
-    source: { inboxDocumentId: number } | { ehfDocumentId: number },
+    source: { inboxDocumentId: number } | { ehfDocumentId: number } | Record<string, never>,
+    form = new FormData(),
   ): Promise<void> {
     const paths = {
       sale: `/sales/${target.id}/attachments`,
@@ -627,6 +639,6 @@ export class Fiken {
       query.attachToSale = true
       query.attachToPayment = !target.unpaid
     }
-    await this.request("POST", this.company(paths[target.kind]), { query, form: new FormData() })
+    await this.request("POST", this.company(paths[target.kind]), { query, form })
   }
 }

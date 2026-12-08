@@ -292,5 +292,18 @@
         "category": "materiell"
       }
     ]
+  },
+  "vipps": {
+    "$comment": "Perioderapporten (PDF) fra Vipps MobilePay-portalen. Ett salg per salgssted og dag (ekstern faktura på Vipps MobilePay AS), betalt til Vipps-kontoen samme dag, og én fri postering per utbetaling (oppgjør): utbetalingen til banken og gebyret. Er Fikens Vipps-kobling på, fører den oppgjørene, og gjennomgangen viser dem som ført. Inntektskonto og mva-sats kan endres i gjennomgangen.",
+    "paymentAccount": "1960:10002",
+    "customer": {
+      "organizationNumber": "918713867"
+    },
+    "bankAccount": "1920:10001",
+    "feeAccount": "7770",
+    "account": "3000",
+    "vatType": "HIGH",
+    "lineText": "Vipps-salg",
+    "inboxName": "Perioderapport"
   }
 }

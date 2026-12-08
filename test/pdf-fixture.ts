@@ -929,3 +929,165 @@ export const UTLEGG_REPORT_V2 = utleggPdfV2({
     },
   ],
 })
+
+export interface VippsDayRow {
+  date: string
+  charges: string
+  refunds: string
+  fees: string
+  payout: string
+}
+
+export interface VippsUnitData {
+  msn: string
+  name: string
+  /** "Belastninger", "Refusjoner", "Gebyrer", "Utbetaling" in "Totaler for perioden". */
+  total: [string, string, string, string]
+  days: VippsDayRow[]
+}
+
+export interface VippsReportData {
+  period: string
+  organizationNumber: string
+  units: VippsUnitData[]
+}
+
+/**
+ * Laid out like Vipps MobilePay's "Perioderapport": the header, "Totaler for perioden" with a row
+ * per sales unit, then "Daglige totaler" with a section per sales unit, one per page.
+ */
+export function vippsReportPdf(data: VippsReportData): Uint8Array {
+  const first = new Page()
+  first.text("Perioderapport", 46, { size: 16 }).text("Periode", 511)
+  first.y -= 20
+  first.text("FORENINGEN TEST", 46, { size: 14 }).text(data.period, 392, { size: 12 })
+  first.y -= 20
+  first.text("Organisasjonsnummer", 46)
+  first.y -= 14
+  first.text(data.organizationNumber, 46)
+  first.y -= 30
+  first.text("Totaler for perioden", 46, { size: 14 })
+  first.row([
+    ["Belastninger", 243],
+    ["Refusjoner", 340],
+  ])
+  first.row([
+    ["#", 52],
+    ["Salgssted", 160],
+    ["Sum (Antall)", 290],
+    ["Sum (Antall)", 380],
+    ["Gebyrer", 450],
+    ["Utbetaling", 540],
+  ])
+  for (const u of data.units)
+    first.row([
+      [u.msn, 52],
+      [u.name, 160],
+      [u.total[0], 290],
+      [u.total[1], 380],
+      [u.total[2], 450],
+      [u.total[3], 540],
+    ])
+  first.y -= 30
+  first.text("Daglige totaler", 46, { size: 14 })
+
+  const pages = [first]
+  data.units.forEach((u, i) => {
+    const page = i === 0 ? first : new Page()
+    if (i > 0) pages.push(page)
+    page.row(
+      [
+        ["Salgssted", 46],
+        ["MSN/Vippsnummer", 230],
+        ["Valuta", 330],
+        ["Utbetalingskonto", 470],
+      ],
+      20,
+    )
+    page.row([
+      [u.name, 46],
+      [u.msn, 230],
+      ["NOK", 330],
+      ["NO00 0000 0000 0", 470],
+    ])
+    page.row([
+      ["Belastninger", 220],
+      ["Refusjoner", 320],
+    ])
+    page.row([
+      ["Bokføringsdato", 52],
+      ["Sum (Antall)", 230],
+      ["Sum (Antall)", 330],
+      ["Gebyrer", 420],
+      ["Utbetaling", 540],
+    ])
+    for (const d of u.days) {
+      page.row([
+        [d.date, 52],
+        [d.charges, 230],
+        [d.refunds, 330],
+        [d.fees, 420],
+        [d.payout, 540],
+      ])
+      if (d.payout !== "0,00")
+        page.row(
+          [
+            ["", 52],
+            [`Ref: Utb. 1 Vippsnr ${u.msn}`, 540],
+          ],
+          10,
+        )
+    }
+  })
+  return render(pages)
+}
+
+/** Two sales units over a two-day conference; made-up numbers. */
+export const VIPPS_REPORT = vippsReportPdf({
+  period: "01.01.2030 - 30.11.2030",
+  organizationNumber: "999999999",
+  units: [
+    {
+      msn: "1234567",
+      name: "Foreningen",
+      total: ["10 000,00 (20)", "0,00 (0)", "-175,00", "9 825,00"],
+      days: [
+        {
+          date: "17.10.2030",
+          charges: "6 000,00 (12)",
+          refunds: "0,00 (0)",
+          fees: "-105,00",
+          payout: "0,00",
+        },
+        {
+          date: "18.10.2030",
+          charges: "4 000,00 (8)",
+          refunds: "0,00 (0)",
+          fees: "-70,00",
+          payout: "0,00",
+        },
+        {
+          date: "31.10.2030",
+          charges: "0,00 (0)",
+          refunds: "0,00 (0)",
+          fees: "0,00",
+          payout: "9 825,00",
+        },
+      ],
+    },
+    {
+      msn: "54321",
+      name: "Foreningen",
+      total: ["2 500,00 (10)", "-250,00 (1)", "-43,75", "2 206,25"],
+      days: [
+        {
+          date: "18.10.2030",
+          charges: "2 500,00 (10)",
+          refunds: "-250,00 (1)",
+          fees: "-43,75",
+          payout: "2 206,25",
+        },
+      ],
+    },
+  ],
+})

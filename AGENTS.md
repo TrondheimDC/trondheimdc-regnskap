@@ -10,7 +10,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 # TDC Regnskap
 
-Books Checkin's monthly regnskapsbilag in Fiken: one sale, one purchase, and fri posteringer for payouts. Also the hotel's conference invoice, and utleggsrapporter from the utlegg form (format 1 and 2, see `docs/foring.md`).
+Books Checkin's monthly regnskapsbilag in Fiken: one sale, one purchase, and fri posteringer for payouts. Also the hotel's conference invoice, utleggsrapporter from the utlegg form (format 1 and 2), and Vipps' perioderapport as cash sales and settlements (see `docs/foring.md`).
 
 UI copy is Norwegian bokmål. Keep established product and accounting words: Fiken, Checkin, bilag, føre/bokføre, utkast, superføring, fri postering, mva, reskontro.
 
@@ -28,7 +28,7 @@ UI copy is Norwegian bokmål. Keep established product and accounting words: Fik
 - **Fiken allows one concurrent request** and slows down above ~4 req/s. All calls go through the serial queue in `FikenClient` (`src/lib/fiken.ts`). Do not `Promise.all` Fiken requests or bypass the client.
 - **Never write to Fiken without showing the plan and getting explicit confirmation.** A confirm dialog (and tick off failed checks first). The review itself writes nothing.
 - **Checks live in `src/lib/verify.ts`.** Add new cross-checks there (pure, unit-tested), not ad hoc in the UI.
-- Refuse to book the same month twice (a sale or purchase in the month paid via the Checkin account). External invoices and supplier purchases on Checkin carry no invoice number: there is no invoice, and Fiken would show one.
+- Refuse to book the same month twice (a sale or purchase in the month paid via the Checkin account). External invoices and supplier purchases on Checkin or Vipps carry no invoice number: there is no invoice, and Fiken would show one.
 
 ## Tests and data
 

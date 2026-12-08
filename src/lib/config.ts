@@ -125,6 +125,34 @@ const HotelConfig = z
   })
 export type HotelConfig = z.infer<typeof HotelConfig>
 
+/**
+ * Vipps MobilePay's perioderapport: a cash sale per sales unit and day, paid to our Vipps account,
+ * and a fri postering per payout (oppgjør) with the payout to the bank and Vipps' fee. Fiken's Vipps
+ * integration can book the oppgjør instead; the review then shows them as booked.
+ */
+const VippsConfig = z.object({
+  /** Fiken account code of our Vipps account, e.g. "1960:10002". */
+  paymentAccount: AccountCode,
+  /** Fiken account code of the bank account Vipps pays out to. */
+  bankAccount: AccountCode,
+  /** Expense account for Vipps' fees (no VAT). */
+  feeAccount: AccountCode.default("7770"),
+  /** Income account for the sales; can be changed in the review. */
+  account: AccountCode,
+  /** VAT on what was sold; can be changed in the review. */
+  vatType: VatType,
+  /**
+   * Vipps MobilePay AS as customer: each sale becomes an external invoice on it, paid at once, like
+   * Checkin's. Without it, cash sales.
+   */
+  customer: ContactRef.optional(),
+  /** Line text in Fiken, followed by the date and sales unit: "Vipps-salg 19.10.2026 (12345)". */
+  lineText: z.string().min(1).max(150),
+  /** Substring of the report's name in Fiken's inbox, for the Vipps tab. */
+  inboxName: z.string().min(1).default("Perioderapport"),
+})
+export type VippsConfig = z.infer<typeof VippsConfig>
+
 /** A kind of utlegg (expense claim); its receipts share one line on the person's purchase. */
 const UtleggCategory = z.object({
   id: CategoryId,
@@ -243,6 +271,8 @@ export const Config = z
     hotel: HotelConfig.optional(),
     /** Utleggsrapporter (expense claims) from the utlegg form. Optional. */
     utlegg: UtleggConfig.optional(),
+    /** Vipps MobilePay's perioderapport. Optional. */
+    vipps: VippsConfig.optional(),
   })
   .superRefine((config, ctx) => {
     const seen = new Set<string>(config.ignore)

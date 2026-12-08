@@ -428,3 +428,49 @@ Mot Fiken: personen finnes som leverandør (på e-post, ellers på navn), konton
 | Linjer | Én per kategori (og konto og mva): `Reiseutlegg - Kari Nordmann`. Teksten står som `lineText` på kategorien i oppskriften, ellers `Utlegg`. Huk av «Egen linje i Fiken» på en kvittering for å skille den ut: `Reiseutlegg - Kari Nordmann: #3 Taxi Værnes`. Teksten kan byttes til personens egen («Personens tekst»: beskrivelsene fra skjemaet) eller skrives om i feltet; «Standardtekst» tar standarden tilbake. |
 | Valuta | Utbetalingsvalutaen. Et krav i EUR føres i EUR, og Fiken regner om til NOK. Et IBAN lagres ikke på kontakten; det står i rapporten. |
 | Vedlegg | Utleggsrapporten |
+
+## Vipps
+
+Perioderapporten fra Vipps MobilePay-portalen (PDF) gir to deler, som kan føres hver for seg:
+
+- **Salg:** ett salg per salgssted og dag, som ekstern faktura på Vipps MobilePay AS, betalt til Vipps-kontoen i Fiken samme dag. Uten `customer` i oppskriften blir det kontantsalg.
+- **Oppgjør:** én fri postering per utbetaling, med utbetalingen fra Vipps-kontoen til banken og Vipps' gebyr på gebyrkontoen.
+
+Fikens Vipps-kobling fører oppgjørene selv når den er på. Da kjenner gjennomgangen dem igjen og viser dem som ført, så bare salgene føres. Slås koblingen av, fører appen oppgjørene også. Oppskriften står under `vipps` i `regnskap.config.json`.
+
+Send perioderapporten til innboksen i Fiken. Fanen «Vipps» viser rapportene der (`inboxName` i filnavnet), og rapporten legges ved hvert bilag fra innboksen. En lokal PDF kan også åpnes under «Ad hoc»; da lastes den opp og legges ved.
+
+### Hva som leses
+
+Perioden og «Daglige totaler»: per salgssted (MSN eller Vippsnummer) én rad per bokføringsdato med belastninger, refusjoner, gebyrer og utbetaling. «Totaler for perioden» brukes til kontrollene. En rad med utbetaling avslutter et oppgjør: alle dagene for salgsstedet siden forrige utbetaling. Det som er solgt etter siste utbetaling, er ikke utbetalt ennå.
+
+Ta rapporten fra forrige utbetaling. Starter den midt i et oppgjør, mangler gebyret for dagene før, og det oppgjøret føres ikke herfra.
+
+### Kontroller
+
+- Dagene mot salgsstedets rad i totalene: belastninger, antall betalinger, refusjoner, gebyrer og utbetalt.
+- Salgene mot belastninger minus refusjoner for hele rapporten.
+- Salg minus gebyr mot utbetalt per salgssted og per oppgjør. Er noe ikke utbetalt ennå, er det en merknad, ikke et avvik.
+- Saldoen på Vipps-kontoen i dag, og hva den blir etter føring, mot det Vipps ikke har utbetalt. Går den ikke opp, mangler trolig et oppgjør i Fiken. Det er en merknad.
+
+Mot Fiken: Vipps-kontoen, bankkontoen, inntektskontoen og gebyrkontoen finnes, og ingenting er ført fra før.
+
+- **Salg** kjennes igjen på dag, beløp og at det er betalt til Vipps-kontoen (eller på salgsnummeret, uten kunde), et utkast på dato og beløp, og et annet salg ført for hånd på at det er betalt til Vipps-kontoen samme dag. Eksakte treff tas først, så to salgssteder samme dag ikke blandes.
+- **Oppgjør** kjennes igjen på at utbetalingsbeløpet er ført ut av Vipps-kontoen fra tre dager før til 14 dager etter Vipps' dato, uansett hvem som førte det. Fiken-koblingen fører på dagen pengene kom i banken, noen dager etter.
+
+Det som er ført, føres ikke igjen, og resten av rapporten kan føres.
+
+### Føringen
+
+| | Salg | Oppgjør |
+|---|---|---|
+| Type | Ekstern faktura på Vipps MobilePay AS (`customer`), betalt til Vipps-kontoen (`paymentAccount`) samme dag | Fri postering |
+| Tekst | Ingen fakturanr. (Vipps sender ingen faktura). Linje `Vipps-salg 18.10.2030 (12345)` (`lineText`). Et ført salg kjennes igjen på dag, beløp og Vipps-kontoen. | `Vipps-oppgjør 12345 31.10.2030` |
+| Dato | Bokføringsdatoen i rapporten | Utbetalingsradens bokføringsdato |
+| Beløp | Belastninger minus refusjoner den dagen, på inntektskontoen og med mva-satsen fra oppskriften. Begge kan byttes i gjennomgangen. | Utbetalingen: debet bank (`bankAccount`), kredit Vipps-kontoen. Gebyret: debet `feeAccount` (7770, uten mva), kredit Vipps-kontoen. |
+| Utkast | Salgsutkast | Åpen fri postering |
+| Vedlegg | Perioderapporten | Perioderapporten |
+
+Rapporten sier ikke hva som ble solgt. Mva-satsen må derfor velges riktig i gjennomgangen. Selger dere ting med ulik sats, føres dagen for hånd.
+
+Rapporten viser Vipps' dato for utbetalingen, ikke dagen pengene kom i banken. Fiken kan derfor trenge en manuell match av banklinjen mot oppgjøret.

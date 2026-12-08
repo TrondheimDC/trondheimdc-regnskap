@@ -6,6 +6,7 @@ import {
   UTLEGG_REPORT,
   UTLEGG_REPORT_V2,
   utleggPdf,
+  VIPPS_REPORT,
 } from "./pdf-fixture.ts"
 
 describe("detectPdfKind", () => {
@@ -14,6 +15,7 @@ describe("detectPdfKind", () => {
     expect(await detectPdfKind(HOTEL_INVOICE)).toBe("hotel")
     expect(await detectPdfKind(UTLEGG_REPORT)).toBe("utlegg")
     expect(await detectPdfKind(UTLEGG_REPORT_V2)).toBe("utlegg")
+    expect(await detectPdfKind(VIPPS_REPORT)).toBe("vipps")
   })
 
   test("a newer utlegg format still opens as utlegg, which says it can't read it yet", async () => {
